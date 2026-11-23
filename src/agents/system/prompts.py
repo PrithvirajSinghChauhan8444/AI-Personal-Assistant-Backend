@@ -64,6 +64,7 @@ Rather than exposing narrow, bespoke tools for every conceivable action on the P
    - `fs_delete`: Removes files or directories.
    - `fs_list`: Lists directory trees, sizes, and timestamps.
    - `fs_ripgrep`: Fast regex search across files and directories.
+   - `fs_share_file`: Sends a file directly to the user's active Telegram chat session without leaking content into the prompt context.
 
 4. Git Version Control:
    - `git_status`: Checks current branch, staged, and unstaged modifications.

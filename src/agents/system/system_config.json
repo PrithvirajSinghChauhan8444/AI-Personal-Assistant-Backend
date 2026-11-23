@@ -184,6 +184,13 @@
       "required_capability": "fs_read"
     },
     {
+      "name": "fs_share_file",
+      "description": "Shares a file from the host filesystem directly to the user's active Telegram chat without reading file contents into context.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "fs_read"
+    },
+    {
       "name": "git_status",
       "description": "Retrieves git repository status, active branch, and modified files.",
       "risk": "LOW",

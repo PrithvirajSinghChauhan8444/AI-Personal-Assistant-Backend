@@ -12,6 +12,7 @@ func LoadConfigFromEnv() Config {
 	loadDotEnvFiles(".env", "config/.env")
 
 	token := strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN"))
+	apiURL := strings.TrimSpace(os.Getenv("TELEGRAM_API_URL"))
 	rawUserIDs := strings.TrimSpace(os.Getenv("TELEGRAM_ALLOWED_USER_IDS"))
 	allowedIDs := parseAllowedUserIDs(rawUserIDs)
 
@@ -31,6 +32,7 @@ func LoadConfigFromEnv() Config {
 
 	return Config{
 		Token:            token,
+		APIURL:           apiURL,
 		AllowedUserIDs:   allowedIDs,
 		ThrottleInterval: throttle,
 		PollingTimeout:   pollingTimeout,

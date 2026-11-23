@@ -356,6 +356,21 @@ SYSTEM_TOOLS: List[ToolDefinition] = [
             "required": ["query"],
         },
     ),
+    ToolDefinition(
+        name="fs_share_file",
+        category="filesystem",
+        description="Shares a file from the host filesystem directly to the user's active Telegram chat without reading file contents into context.",
+        risk="LOW",
+        prompt_usage_tip="Use to send, share, or download a file to the user's Telegram chat. Does not read contents into context, preserving complete privacy.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Absolute or home-relative path of the file to share to Telegram"},
+                "caption": {"type": "string", "description": "Optional message caption to accompany the document"},
+            },
+            "required": ["path"],
+        },
+    ),
 
     # Git Category
     ToolDefinition(

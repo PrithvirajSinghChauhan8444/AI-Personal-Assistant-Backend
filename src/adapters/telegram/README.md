@@ -51,6 +51,7 @@ Set the following in `.env` or your process environment:
 | :--- | :--- | :--- |
 | `TELEGRAM_BOT_TOKEN` | Bot API token obtained from @BotFather | `8897267617:AAGbisy...` |
 | `TELEGRAM_ALLOWED_USER_IDS` | Comma-separated list of numeric Telegram User IDs | `1909188006, 12345678` |
+| `TELEGRAM_API_URL` | Optional custom Telegram Bot API endpoint (e.g. for local Bot API servers supporting 2GB uploads) | `http://localhost:8081` (default: `https://api.telegram.org`) |
 | `TELEGRAM_THROTTLE_MS` | Throttle interval between status message edits (ms) | `1000` |
 | `TELEGRAM_POLLING_TIMEOUT_SEC` | Long-polling HTTP timeout (seconds) | `30` |
 
@@ -72,11 +73,35 @@ go run cmd/telegram/main.go
 
 ## Commands & Interaction
 
-* **Any text**: Submits an interactive turn to the assistant with live status progress and typing feedback.
+* **Any text**: Submits an interactive turn to the assistant with live status progress and typing feedback. If you ask to send or share a file (e.g., *"Send me the financial report from last week"*), the assistant locates it and dispatches it directly to this chat.
+* **/getfile `<path>`** (or **/sendfile**): Dispatches a file from your host machine directly to this Telegram chat with zero LLM inference overhead. Supports home paths (e.g. `~/Documents/file.pdf`), relative paths, and absolute paths.
 * **/start**: Displays welcome message and available commands.
 * **/help**: Shows operational guidance.
 * **/reset** or **/clear**: Clears current conversation context and creates a fresh session.
 * **/status**: Queries live phase, active agent, and subtask status from Gateway.
+* **/restart** or **/reload**: Rebuilds the binary, reloads configuration and agents, and restarts the server in-place.
+  * `/restart`: Pre-flight validates configs and Python, recompiles Go binary, and replaces server process.
+  * `/restart quick` (or `no-build`): Skips Go compilation and reloads server immediately (for Python/prompt/config changes).
+  * `/restart rebuild`: Explicitly triggers full recompilation and in-place restart.
+  * `/restart help`: Shows syntax and restart options.
 * **/approve `[feedback]`**: Authorizes a paused HITL action.
 * **/deny `[feedback]`**: Rejects a paused HITL action.
 * **Inline Buttons**: Directly click `[✅ Approve]` or `[❌ Deny]` buttons on approval prompts.
+
+---
+
+## Remote Hot Restart & Pre-Flight Validation
+
+The `/restart` command is designed for remote server operation via Telegram:
+1. **Zero-Trust Security**: Only authorized user IDs in `TELEGRAM_ALLOWED_USER_IDS` can trigger a restart.
+2. **Pre-Flight Validation**:
+   - Validates all JSON configs in `config/` (`system.json`, `agents.json`, `safety_policies.json`, `tools.json`).
+   - Validates Python syntax in `src/` via `compileall`.
+   - Recompiles the Go binary via `go build`.
+   - If any validation or build error occurs, the restart is aborted, the exact error is rendered in Telegram, and the existing server remains running safely without crashing.
+3. **Graceful Teardown & Seamless Re-Exec**:
+   - Drains pending Telegram long-poll requests and shuts down the poller.
+   - Gracefully terminates the Python bridge daemon, stops watchers, and checkpoints the SQLite database.
+   - Executes `syscall.Exec` in-place, preserving PID, background terminal, and systemd attachments.
+4. **Startup Handshake & Feedback**:
+   - On reboot, the newly started server detects the pending restart request and sends/edits a confirmation message to the Telegram user with the reboot duration and system status.
