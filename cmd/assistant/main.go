@@ -130,7 +130,12 @@ func main() {
 
 	// Telegram Bot ingress gateway daemon mode
 	if *runTelegram {
-		runTelegramGateway(ctx, stack.Gateway)
+		runTelegramGateway(ctx, stack.Gateway, func() {
+			if sessionFileLogger != nil {
+				sessionFileLogger.Close()
+			}
+			cleanup()
+		})
 		return
 	}
 
@@ -317,7 +322,7 @@ func (p *systemDaemonProvider) StartDaemon(ctx context.Context, name string) err
 	}
 }
 
-func runTelegramGateway(ctx context.Context, gw *gateway.Gateway) {
+func runTelegramGateway(ctx context.Context, gw *gateway.Gateway, cleanup func()) {
 	tgCfg := telegram.LoadConfigFromEnv()
 	if tgCfg.Token == "" {
 		fmt.Fprintln(os.Stderr, "❌ Error: TELEGRAM_BOT_TOKEN is not configured in your environment or .env file.")
@@ -332,7 +337,21 @@ func runTelegramGateway(ctx context.Context, gw *gateway.Gateway) {
 	}
 
 	tgCfg.Client = telegram.NewHTTPBotClient(tgCfg.Token, nil)
+	if tgCfg.APIURL != "" {
+		if hc, ok := tgCfg.Client.(*telegram.HTTPBotClient); ok {
+			hc.SetBaseURL(tgCfg.APIURL)
+		}
+	}
 	tgCfg.Gateway = gw
+
+	// Configure remote process restarter for hot reload from Telegram
+	tgCfg.Restarter = telegram.NewProcessRestarter(telegram.ProcessRestarterConfig{
+		TargetBinary:  filepath.Join("bin", "assistant"),
+		SourcePackage: "cmd/assistant/main.go",
+		WorkingDir:    ".",
+		StateFilePath: filepath.Join("workspace", "logs", "restart_state.json"),
+		Cleanup:       cleanup,
+	})
 
 	botService, err := telegram.NewBotService(tgCfg)
 	if err != nil {

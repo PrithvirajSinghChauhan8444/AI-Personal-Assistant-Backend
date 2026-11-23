@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"context"
 	"time"
 
 	"assistant/src/gateway"
@@ -79,6 +80,30 @@ type BotCommand struct {
 	Description string `json:"description"`
 }
 
+// RestartRequest describes an inbound restart request initiated from Telegram.
+type RestartRequest struct {
+	ChatID    int64
+	MessageID int
+	UserID    int64
+	Args      []string
+	Rebuild   bool
+}
+
+// RestartState records pending restart metadata persisted across process restarts.
+type RestartState struct {
+	ChatID      int64     `json:"chat_id"`
+	MessageID   int       `json:"message_id"`
+	UserID      int64     `json:"user_id"`
+	RequestedAt time.Time `json:"requested_at"`
+	Rebuild     bool      `json:"rebuild"`
+}
+
+// Restarter defines the interface for restarting the assistant server and checking startup status.
+type Restarter interface {
+	Restart(ctx context.Context, req RestartRequest, client BotClient) error
+	CheckPendingRestart(ctx context.Context, client BotClient) error
+}
+
 // Config holds operational settings for the Telegram adapter and bot service.
 type Config struct {
 	// BotClient abstracts Telegram API communication (HTTP or Mock).
@@ -89,6 +114,9 @@ type Config struct {
 
 	// Token is the Telegram Bot API token.
 	Token string
+
+	// APIURL overrides the default Telegram Bot API endpoint (e.g. for local Bot API servers).
+	APIURL string
 
 	// ChatID is the default or bound chat ID (used for standalone observers).
 	ChatID int64
@@ -104,6 +132,9 @@ type Config struct {
 
 	// MaxMessageLength sets maximum character limit per message chunk (default: 3500).
 	MaxMessageLength int
+
+	// Restarter provides the mechanism for restarting the assistant process remotely.
+	Restarter Restarter
 }
 
 // DefaultThrottleInterval is the default rate limit delay between progress edits.

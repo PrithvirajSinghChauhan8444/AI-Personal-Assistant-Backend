@@ -74,7 +74,26 @@ func main() {
 	}
 
 	tgCfg.Client = telegram.NewHTTPBotClient(tgCfg.Token, nil)
+	if tgCfg.APIURL != "" {
+		if hc, ok := tgCfg.Client.(*telegram.HTTPBotClient); ok {
+			hc.SetBaseURL(tgCfg.APIURL)
+		}
+	}
 	tgCfg.Gateway = stack.Gateway
+
+	// Configure remote process restarter for hot reload from Telegram
+	tgCfg.Restarter = telegram.NewProcessRestarter(telegram.ProcessRestarterConfig{
+		TargetBinary:  filepath.Join("bin", "telegram"),
+		SourcePackage: "cmd/telegram/main.go",
+		WorkingDir:    ".",
+		StateFilePath: filepath.Join("workspace", "logs", "restart_state.json"),
+		Cleanup: func() {
+			if sessionFileLogger != nil {
+				sessionFileLogger.Close()
+			}
+			cleanup()
+		},
+	})
 
 	botService, err := telegram.NewBotService(tgCfg)
 	if err != nil {
