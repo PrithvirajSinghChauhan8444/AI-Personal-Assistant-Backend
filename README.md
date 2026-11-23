@@ -1,373 +1,357 @@
-<h1 align="center">🤖 Me2: Intelligent Personal Assistant</h1>
+# Me2: Intelligent Personal Assistant
 
-<p align="center">
-  <b>An autonomous desktop assistant that helps you organize files, manage communications, research the web, and accomplish everyday computer tasks—with complete user control and safety.</b>
-</p>
+An autonomous desktop assistant that helps you organize files, manage communications, research the web, automate desktop workflows, and accomplish everyday computer tasks with complete user control and safety.
 
-<p align="center">
-  <a href="#-quickstart"><img src="https://img.shields.io/badge/Quickstart-Get%20Started-FFD700?style=for-the-badge" alt="Quickstart"></a>
-  <a href="#-documentation"><img src="https://img.shields.io/badge/Docs-Architecture%20%26%20Guides-5865F2?style=for-the-badge" alt="Documentation"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/Go-1.23%2B-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
-  <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20Windows-555555?style=for-the-badge" alt="Platform">
-</p>
-
-**Me2 is an intelligent personal assistant designed to run directly on your computer alongside you.** It transforms your everyday requests into completed actions—helping you manage your files, search the web, review calendar events, and triage emails through simple, natural conversation. Unlike standard chat assistants that remain confined to a web browser tab, Me2 collaborates directly with your desktop environment.
-
-Use any AI model you prefer—Google Gemini, Anthropic Claude, OpenAI, or run 100% offline and private on your own hardware using Ollama. Switch configurations anytime with a single setting—no code changes, no vendor lock-in.
-
-<table>
-<tr><td><b>Direct workstation execution</b></td><td>Interacts directly with your local workspace—search files, inspect code, organize directories, monitor system activity, and run desktop utilities without switching windows.</td></tr>
-<tr><td><b>Intelligent goal planning</b></td><td>Breaks complex, multi-step requests into clear, orderly action plans and coordinates specialized helpers to execute each step.</td></tr>
-<tr><td><b>Safe and supervised (Zero-Trust)</b></td><td>Read-only actions run instantly. Destructive operations (deleting files, running system commands, sending emails) automatically pause for your explicit approval before taking action.</td></tr>
-<tr><td><b>Email and calendar triage</b></td><td>Connects with your Google Workspace accounts to search messages, summarize upcoming events, and stage draft replies ready for your final review.</td></tr>
-<tr><td><b>Web research and browsing</b></td><td>Conducts live web searches, retrieves online documentation, and navigates web pages using browser automation to gather information.</td></tr>
-<tr><td><b>Private and model-agnostic</b></td><td>Supports leading cloud AI providers (Gemini, Claude, OpenAI) or fully offline, private local models via Ollama with zero external telemetry.</td></tr>
-<tr><td><b>Developer workbench</b></td><td>Includes a built-in web testbench and flight recorder with live event streaming and interactive approval testing.</td></tr>
-</table>
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Go Version](https://img.shields.io/badge/Go-1.23%2B-00ADD8.svg?logo=go&logoColor=white)](https://golang.org)
+[![Python Version](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org)
+[![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)](ARCHITECTURE.md)
 
 ---
 
-## 💡 Why Me2?
+## Meet Me2: Your Autonomous Desktop Co-Pilot
 
-Modern work often suffers from **digital fragmentation**:
+Most modern AI assistants remain trapped inside browser tabs. They can draft an email or explain a code snippet, but they cannot see your local files, verify your schedule, organize your workspace, or assist with everyday computer workflows. Finishing even a simple project still forces you to constantly switch contexts between terminals, browser tabs, email inboxes, calendar views, and file managers.
 
-* **Trapped in Chat Windows**: Conventional AI assistants are isolated text generators. They cannot see your files, organize project folders, check your local calendar, or assist with everyday computer workflows.
-* **Constant App Switching**: Finishing even a simple project requires constantly bouncing between email inboxes, file browsers, search tabs, calendar views, and text editors.
-* **Uncertainty with Automation**: Traditional automated scripts and macros break easily when formats change, while unmonitored automation can take unintended actions without warning.
-* **Loss of Oversight**: Entrusting automated software with your computer can feel concerning without clear visibility into what the assistant is doing and an easy way to approve or decline actions.
+**Me2 is an intelligent personal assistant engineered to live on your computer and work alongside you as a digital chief of staff.** 
 
-Me2 resolves this by combining proactive planning, specialized task helpers, and a transparent review process that keeps you in complete control.
+Instead of requiring you to micromanage every individual action, Me2 translates high-level natural language goals into completed real-world actions. You state what you want to achieve, and Me2 coordinates a team of specialized helper agents to plan the steps, research the web, triage your inboxes, inspect your local code, and automate system tasks—always keeping you firmly in the driver's seat through a zero-trust human-in-the-loop safety model.
+
+Me2 is model-agnostic, giving you the freedom to choose your cognitive engine: connect to frontier cloud models (Google Gemini, Anthropic Claude, OpenAI) or run 100% locally and privately on your own hardware via Ollama with zero telemetry.
 
 ---
 
-## 🚀 How It Works
+## The Assistant Philosophy
 
-Instead of requiring you to micro-manage every subtask, you provide Me2 with a high-level goal in natural language:
+### Breaking Out of the Chat Box
+Traditional AI provides conversational advice; Me2 provides **collaborative execution**. It interfaces directly with your operating system, filesystem, git repositories, browser, and connected cloud services so you can move from brainstorming to execution without leaving your conversation.
 
-1. **State Your Goal**: Tell Me2 what you want to achieve in plain, everyday language.
-2. **Organize the Steps**: Me2 breaks down your objective into an organized, step-by-step checklist.
-3. **Specialized Helpers**: Dedicated helper modules handle specific parts of the plan, such as finding a document, reading an inbox, or searching for recent information online.
-4. **Human Review & Approval**: Safe lookup tasks happen instantly. Any action that creates, alters, or removes important data pauses for your direct sign-off before proceeding.
+### Autonomous Planning, Zero Micro-Management
+When you hand Me2 a complex objective, you don't need to specify every micro-step. Its cognitive planner breaks your goal into an organized topological Directed Acyclic Graph (DAG), resolving prerequisites and executing independent subtasks concurrently.
+
+### A Coordinated Team of Specialist Helpers
+Rather than overloading a single prompt, Me2 operates like an executive office, delegating specialized parts of your plan to focused worker agents:
+- **System Specialist (`@system`)**: Manages local files, processes, terminal utilities, document parsing, audio transcription, and desktop window management.
+- **Web Researcher (`@research`)**: Gathers live information from the web, queries search engines, and synthesizes cited summaries.
+- **Browser Automation Agent (`@browser`)**: Interacts directly with web interfaces, fills forms, clicks buttons, and collects web snapshots using Playwright.
+- **Executive Secretary (`@productivity`)**: Triages Gmail inboxes, drafts replies, schedules Google Calendar events, tracks Google Tasks, and monitors Google Classroom coursework.
+- **Memory Curator (`@memory`)**: Retains ongoing personal context, user rules, and past interactions across sessions using a 3-tier episodic memory vault.
+- **Executive Summarizer (`@summarizer`)**: Synthesizes multi-worker findings into clear, structured final briefings.
+
+### Supervised Partnership (Zero-Trust HITL)
+Autonomy without oversight is dangerous. Me2 operates on a strict **Zero-Trust Safety Model**:
+- **Read & Research (Instant)**: Looking up files, checking calendars, reading unread messages, or searching the web happens instantly (<5ms).
+- **Destructive or External Actions (Supervised)**: Any action that alters your computer or communicates externally (deleting files, executing shell commands, killing processes, sending emails, committing code) pauses execution and prompts for your explicit, interactive confirmation (`[Y/n]`).
+
+---
+
+## How Your Assistant Works
 
 ```mermaid
 flowchart LR
-    Goal["🎯 Your Goal<br/>'Review project emails & summarize deadlines'"] --> Plan["1. Plan Steps<br/>Break down the objective"]
-    Plan --> Read["2. Check Inbox<br/>Find relevant emails"]
-    Read --> Extract["3. Summarize<br/>Extract key dates & notes"]
-    Extract --> Draft["4. Prepare Response<br/>Stage email draft"]
-    Draft --> Gate{"5. Human Review<br/>Approve draft creation?"}
-    Gate -->|Approved| Done["✅ Draft Saved in Gmail"]
+    Goal["🎯 Your Goal<br/>'Check unread project emails & draft a response'"] --> Plan["1. Cognitive Planner<br/>Decompose into structured task DAG"]
+    Plan --> Helpers["2. Specialist Collaboration<br/>Query inbox, verify deadlines & recall preferences"]
+    Helpers --> Draft["3. Prepare Staged Action<br/>Formulate draft reply"]
+    Draft --> Gate{"4. Safety Gatekeeper (HITL)<br/>Approve action?"}
+    Gate -->|Approved| Exec["5. Direct Desktop Execution<br/>Save draft & finalize"]
+    Gate -->|Declined| Abort["Cancel action safely"]
+    Exec --> Summary["6. Executive Briefing<br/>Structured final summary"]
 ```
 
----
-
-## 💻 Example Walkthrough
-
-Here is an actual interactive terminal session showing how Me2 breaks down a request and requests your permission before creating a draft:
+### An Illustrative Turn
 
 ```text
-user@workstation:~$ go run ./cmd/assistant
+> Check unread emails from the university, cross-reference deadlines with my syllabus, and draft a response
 
-> Check unread emails from college, summarize pending tasks, and draft a reply
+✦ [Me2 Planner] Decomposing objective into 3-stage plan:
+  ├── Task 1: [@productivity] Fetch unread Gmail threads from domain "university.edu"
+  ├── Task 2: [@research]     Verify assignment deadlines against course materials
+  └── Task 3: [@productivity] Stage reply draft confirming submission schedule
 
-✦ [Me2 Orchestrator] Decomposing goal into 3-stage plan:
-  ├── Task 1: [@productivity] Fetch unread Gmail threads from domain "college.edu"
-  ├── Task 2: [@research]     Cross-reference assignment deadlines with course syllabus
-  └── Task 3: [@productivity] Generate reply draft with submission confirmation
-
-✓ Task 1 complete: Found 2 unread emails from Prof. Miller (Subject: Final Project Submissions)
-✓ Task 2 complete: Extracted deadline: Friday, 11:59 PM. Verified zip attachment requirements.
+✓ Task 1: Retrieved 2 unread emails from Prof. Miller (Subject: Final Project Submission)
+✓ Task 2: Extracted deadline: Friday, 11:59 PM. Verified file format requirements.
 
 ════════════════════════════════════════════════════════════════════════════════
 🛡️ [HUMAN-IN-THE-LOOP APPROVAL REQUIRED]
 Worker '@productivity' requested action: gmail_send_draft
-Target Account: college | Recipient: miller@college.edu
-Subject: Re: Final Project Submissions
-Staged Action: Create a new draft in Gmail
-Approve this draft creation? [Y/n]: Y
+Recipient: miller@university.edu | Subject: Re: Final Project Submission
+Action: Create new draft in Gmail
+Approve draft creation? [Y/n]: Y
 ════════════════════════════════════════════════════════════════════════════════
 
 ✓ Draft created successfully in Gmail.
 
 Summary:
-• Retrieved 2 emails from Prof. Miller regarding your project submission.
-• Extracted submission deadline: Friday, 11:59 PM.
-• Staged a confirmation draft in Gmail ready for your final review.
-
-✨ Turn complete in 2.84s (Model: gemini-3.5-flash-lite).
+• Retrieved 2 messages from Prof. Miller regarding your upcoming submission.
+• Confirmed project deadline: Friday at 11:59 PM.
+• Created a confirmation draft in your Gmail account ready for final review.
 ```
 
 ---
 
-## ⚡ Quickstart
+## Multiple Ways to Interact
 
-### Prerequisites
+Whether you prefer full immersion in your terminal, quick command-line scripts, or remote mobile access, Me2 adapts to your setup:
 
-* **Go**: `1.23` or higher ([Download Go](https://golang.org/dl/))
-* **Python**: `3.10` or higher ([Download Python](https://www.python.org/downloads/))
-* **Git**: Installed on system path
-* **AI Model Credentials**: Google Gemini (recommended: `gemini-3.5-flash-lite`), OpenAI, Anthropic, or local [Ollama](https://ollama.ai)
+- **Bubble Tea Dual-Pane TUI**: A full-screen interactive terminal interface featuring streaming markdown, independent scrollback, and live agent status.
+- **Streaming Terminal REPL**: A clean, conversational command-line loop with interactive approval prompts and progress spinners.
+- **Single-Prompt Commands**: Non-interactive command execution ideal for shell scripts, cron jobs, and terminal pipes.
+- **Telegram Bot Daemon**: Long-polling remote gateway enabling you to chat with your assistant, send file attachments, and approve actions from your phone.
+- **Developer Workbench Web UI**: Built-in testbench at `http://localhost:8080` with real-time Server-Sent Events (SSE) telemetry and flight recording.
 
 ---
 
-### 1. Installation
+## System Architecture
+
+Me2 uses a decoupled polyglot architecture separating high-speed system control from cognitive planning:
+
+- **Control Plane (Go)**: Manages client interfaces (TUI, REPL, Telegram, Web), SQLite session persistence, the topological task scheduler, native OS tools, and safety policy enforcement.
+- **Cognitive Plane (Python)**: Hosts the Layer 2 Manager Agent planner, specialist worker agents, and long-term memory retrieval.
+- **Communication Bridge**: Fast, secure communication between Go and Python using kernel anonymous pipes and NDJSON RPC framing.
+
+```
+┌────────────────────────────────────────────────────────┐
+│  Client Ingress (Bubble Tea TUI, CLI, Telegram, Web)   │
+└───────────────────────────┬────────────────────────────┘
+                            │
+┌───────────────────────────▼────────────────────────────┐
+│      Go Control Plane (Session Governor & Scheduler)   │
+│  - SQLite Sessions         - Safety Gatekeeper (HITL)  │
+│  - Native OS & MCP Tools   - Anonymous IPC Bridge      │
+└───────────────────────────┬────────────────────────────┘
+                            │  Kernel Pipes (NDJSON RPC)
+┌───────────────────────────▼────────────────────────────┐
+│    Python Cognitive Plane (Agent Swarm & Memory)       │
+│  - Manager Agent (DAG)     - Specialist Worker Agents  │
+│  - 3-Tier Memory Vault     - LLM Provider Adapters     │
+└────────────────────────────────────────────────┘
+```
+
+For full architectural specifications, contracts, and layer details, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+---
+
+## Prerequisites
+
+- **Go**: Version `1.23` or higher ([Download Go](https://golang.org/dl/))
+- **Python**: Version `3.10` or higher ([Download Python](https://www.python.org/downloads/))
+- **Git**: Installed and available on your system path
+- **Node.js & npx** *(Optional)*: Required only when running external MCP servers
+- **AI Model Credentials**: Google Gemini, Anthropic Claude, OpenAI, or a local [Ollama](https://ollama.ai) instance
+
+---
+
+## Installation
+
+### 1. Clone the Repository
 
 ```bash
-# Clone the repository
-git clone https://github.com/yourusername/Me2.git
-cd Me2
+git clone https://github.com/PrithvirajSinghChauhan8444/AI-Personal-Assistant-Backend.git
+cd AI-Personal-Assistant-Backend
+```
 
-# Download Go module dependencies
+### 2. Install Go Dependencies
+
+```bash
 go mod download
+```
 
-# Set up Python virtual environment
+### 3. Set Up Python Virtual Environment
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-
-# Install Python dependencies
 pip install -r requirements.txt
+```
 
-# (Optional) Install Playwright browser binaries for web automation
+*(Optional)* Install browser binaries for web automation:
+
+```bash
 playwright install chromium
 ```
 
 ---
 
-### 2. Configure Credentials
+## Configuration
 
-Copy the template environment file:
+Copy the template configuration file:
 
 ```bash
 cp config/.env.example config/.env
 ```
 
-Open [config/.env](config/.env) and set your preferred model configuration:
+Open `config/.env` and configure your preferred model and credentials:
 
 ```ini
 # Default Model Configuration
 DEFAULT_MODEL=google:gemini-3.5-flash-lite
 GEMINI_API_KEY=your_gemini_api_key_here
 
-# Optional: Secondary Providers
+# Alternative Providers (Optional)
 OPENAI_API_KEY=your_openai_key
 ANTHROPIC_API_KEY=your_anthropic_key
 
-# Optional: 100% Offline Local Model via Ollama
+# Offline Local Model via Ollama (Optional)
 OLLAMA_HOST=http://localhost:11434
 OLLAMA_MODEL=llama3.2
 
-# Password required for authorizing high-risk tools (HITL)
+# Password required for authorizing high-risk tools
 SYSTEM_PASSWORD=your_secure_password
+
+# Telegram Gateway (Optional)
+TELEGRAM_BOT_TOKEN=your_telegram_bot_token
+TELEGRAM_ALLOWED_USERS=your_telegram_user_id
 ```
+
+Additional configuration files:
+- `config/safety_policies.json`: Risk levels and approval requirements.
+- `config/agents.json`: Specialist worker agent manifests and model overrides.
+- `config/mcp_servers.json`: External Model Context Protocol server registrations.
 
 ---
 
-### 3. Run Me2
+## Usage
+
+### Interactive Bubble Tea TUI
+
+Launch the full-screen interactive dual-pane terminal interface:
 
 ```bash
-go run ./cmd/assistant                                                # Interactive terminal conversation
-go run ./cmd/assistant --prompt "Summarize recent git changes"        # Single instruction execution
-go run ./cmd/assistant --plan-only --prompt "Draft weekly report"     # Inspect task plan without executing
-go run ./cmd/bench-ui                                                 # Web developer testbench (http://localhost:8080)
+go run ./cmd/assistant --tui
 ```
 
----
+### Standard Terminal REPL
 
-## 🧭 Interface & Modes Reference
+Start the streaming conversational REPL:
 
-Me2 offers multiple entry points depending on how you want to interact:
-
-| Mode | Command | Best For | Behavior |
-| :--- | :--- | :--- | :--- |
-| **Interactive CLI** | `go run ./cmd/assistant` | Everyday work & conversations | Interactive multi-turn conversation with real-time streaming and status updates |
-| **Single-Prompt** | `go run ./cmd/assistant --prompt "..."` | Quick scripts & automation | Executes a specific goal non-interactively and exits when finished |
-| **Plan Preview** | `go run ./cmd/assistant --plan-only --prompt "..."` | Dry-runs & plan audits | Shows how the planner breaks down a request into subtasks without running tools |
-| **Developer Workbench** | `go run ./cmd/bench-ui` | Development, testing & inspection | Web interface (`http://localhost:8080`) with live event streaming and flight recording |
-
----
-
-## 🏗️ System Architecture
-
-For developers and contributors, Me2 is engineered as a clean two-engine system that separates high-speed system operations from cognitive planning:
-
-```mermaid
-flowchart TD
-    subgraph ClientLayer ["Client Ingress (Go)"]
-        CLI["💻 CLI Terminal Adapter (Clean Streaming REPL & Single-Prompt)"]
-    end
-
-    subgraph GoPlane ["Control Plane & Native Tools (Go)"]
-        Host["🏛️ Host Session Governor (SQLite sessions.db & Checkpoints)"]
-        Scheduler["⚡ Task Scheduler (Topological DAG & Parallel Goroutines)"]
-        Gatekeeper["🛡️ Safety Gatekeeper (Risk Policies)"]
-        Tools["🔧 Native Tool Engine (Sub-Millisecond System Calls)"]
-        Spillover["💾 Artifact Spillover Engine (>100KB to Disk)"]
-    end
-
-    subgraph BridgeLayer ["Inter-Process Bridge"]
-        Pipes["🔌 Anonymous Kernel Pipes (stdin/stdout via NDJSON Frames)"]
-    end
-
-    subgraph PyPlane ["Cognitive Plane (Python)"]
-        Manager["🧠 Manager Agent (Goal Planner - No Direct Tools)"]
-        Workers["🤖 Specialist Worker Agents (ReAct Execution Loops)"]
-        Models["🌐 Multi-Provider Engine (Gemini, Claude, OpenAI, Ollama)"]
-    end
-
-    CLI --> Host --> Scheduler --> Gatekeeper
-    Gatekeeper -->|Safe Native Call| Tools
-    Gatekeeper -->|Cognitive Delegation| Pipes --> Manager --> Workers --> Models
+```bash
+go run ./cmd/assistant
 ```
 
-### Specialist Worker Agents
+### Single-Prompt Execution
 
-To maintain clean context windows and avoid agent confusion, worker agents have focused responsibilities:
+Run a single instruction non-interactively and exit:
 
-| Agent | Scope | Assigned Capabilities |
-| :--- | :--- | :--- |
-| **`@manager`** | Planning | Evaluates goals and produces structured task plans. Operates with **zero leaf tools** to prevent accidental actions during planning. |
-| **`@system`** | Workstation | Shell execution (`sys_exec`), process manager (`sys_ps`, `sys_kill`), file management & `ripgrep`, and git operations. |
-| **`@browser`** | Web Automation | Playwright browser driver: page navigation, accessible text inspection, element interaction, and screenshots. |
-| **`@research`** | Web Search | Live web search (`net_search`) and HTTP data retrieval (`net_fetch`). |
-| **`@productivity`**| Workspace | Gmail inbox listing & reading, email draft staging, and Google Calendar event lookup. |
-
----
-
-## 🛡️ Safety & Human-in-the-Loop (HITL)
-
-Security and trust are enforced at the architectural level through the **Safety Gatekeeper** in Go ([src/orchestrator/safety/policy.go](src/orchestrator/safety/policy.go)), configured by [config/safety_policies.json](config/safety_policies.json).
-
-```text
-  Tool Invocation Request
-            │
-            ▼
-┌─────────────────────────┐
-│    Safety Gatekeeper    │
-└───────────┬─────────────┘
-            │
-            ├─► 🟢 LOW Risk     ──────► Execute Instantly (<5ms)
-            │                         (fs_read, fs_ripgrep, git_status, net_search, gmail_list)
-            │
-            ├─► 🟡 MEDIUM Risk  ──────► Verify Capabilities & Execute
-            │                         (fs_write, gmail_send_draft, browser_click)
-            │
-            └─► 🔴 HIGH Risk    ──────► ⏸️ PAUSE Turn & Save Checkpoint in SQLite
-                                      Display interactive approval prompt to user CLI
-                                      (sys_exec, sys_kill, fs_delete, git_commit)
+```bash
+go run ./cmd/assistant --prompt "Summarize recent git changes and list open branches"
 ```
 
-> 🛡️ **Zero-Trust Principle**: Destructive or externally visible operations (`sys_exec`, `fs_delete`, `git_commit`) will **never** execute automatically. Me2 pauses the turn, saves a checkpoint in SQLite, and prompts for your explicit approval (`[Y/n]`).
+### Plan Preview (Dry-Run)
 
----
+Decompose a goal into a topological task DAG without executing any tools:
 
-## 🔧 Available Tools
+```bash
+go run ./cmd/assistant --plan-only --prompt "Review unread emails and stage calendar reminders"
+```
 
-All registered tools in the Go tool dispatcher ([src/tools/dispatcher/dispatcher.go](src/tools/dispatcher/dispatcher.go)):
+### Telegram Gateway Daemon
 
-| Category | Tool | Description | Risk Level |
-| :--- | :--- | :--- | :---: |
-| **System** | `sys_exec` | Executes bash commands with working directory and timeout | 🔴 HIGH (HITL) |
-| **System** | `sys_ps` | Lists active processes, CPU, memory, and PIDs | 🟢 LOW |
-| **System** | `sys_kill` | Sends termination signals to a process by PID | 🔴 HIGH (HITL) |
-| **Filesystem** | `fs_read` | Reads file contents with optional start/end line offsets | 🟢 LOW |
-| **Filesystem** | `fs_write` | Writes text content to disk | 🟡 MEDIUM |
-| **Filesystem** | `fs_delete` | Deletes files or directories | 🔴 HIGH (HITL) |
-| **Filesystem** | `fs_list` | Lists files and directories at a given path | 🟢 LOW |
-| **Filesystem** | `fs_ripgrep` | Fast regex and keyword search across file trees | 🟢 LOW |
-| **Git** | `git_status` | Returns working tree status and branch info | 🟢 LOW |
-| **Git** | `git_diff` | Returns staged or unstaged diffs | 🟢 LOW |
-| **Git** | `git_commit` | Creates a git commit with a message | 🔴 HIGH (HITL) |
-| **Network** | `net_search` | Queries web search engine for snippets and URLs | 🟢 LOW |
-| **Network** | `net_fetch` | Performs HTTP requests with custom headers and methods | 🟢 LOW |
-| **Workspace** | `gmail_list` | Queries messages in inbox/unread matching a query | 🟢 LOW |
-| **Workspace** | `gmail_read` | Fetches headers and body of an email by message ID | 🟢 LOW |
-| **Workspace** | `gmail_send_draft` | Creates a new draft message in Gmail | 🟡 MEDIUM |
-| **Workspace** | `calendar_list` | Queries upcoming Google Calendar events | 🟢 LOW |
-| **Browser** | `browser_navigate` | Navigates to a URL via Playwright / CDP | 🟢 LOW |
-| **Browser** | `browser_read_content` | Reads accessible text and layout of active page | 🟢 LOW |
-| **Browser** | `browser_click` | Clicks an interactive element by selector | 🟡 MEDIUM |
-| **Browser** | `browser_type` | Types text into an interactive form input | 🟡 MEDIUM |
-| **Browser** | `browser_screenshot` | Captures a screenshot of the active browser viewport | 🟢 LOW |
+Run the long-polling Telegram bot daemon for remote access:
 
----
+```bash
+go run ./cmd/telegram
+```
 
-## 📚 Documentation
+### Developer Workbench
 
-Comprehensive architectural specifications and development guides are organized within the project:
-
-| Guide / Specification | Location | What's Covered |
-| :--- | :--- | :--- |
-| **System Architecture** | [ARCHITECTURE.md](ARCHITECTURE.md) | 7-layer design, IPC bridge, session governor, and subsystem contracts |
-| **Adapter & Observer Guide** | [guide/adapters/OBSERVER_ADAPTER_GUIDE.md](guide/adapters/OBSERVER_ADAPTER_GUIDE.md) | Building custom client adapters (CLI, Web, Telegram), observer hooks, and live state snapshots |
-| **Developer Guides Index** | [guide/README.md](guide/README.md) | Standard developer policies, contracts, and core engine invariants |
-| **Safety Policies** | [config/safety_policies.json](config/safety_policies.json) | Configurable risk categories, tool execution permissions, and HITL rules |
-| **Environment Configuration** | [config/.env.example](config/.env.example) | Full reference for AI providers, local models, and system credentials |
-| **Safety Gatekeeper Engine** | [src/orchestrator/safety/policy.go](src/orchestrator/safety/policy.go) | Core Go policy evaluation and approval gatekeeper implementation |
-| **Tool Dispatcher** | [src/tools/dispatcher/dispatcher.go](src/tools/dispatcher/dispatcher.go) | Central dispatch registry for all native Go tools and capabilities |
-
----
-
-## 🖥️ Developer Workbench
-
-Me2 includes a self-contained web testbench and event monitor built directly into the Go binary:
+Start the embedded web testbench and telemetry dashboard:
 
 ```bash
 go run ./cmd/bench-ui
 ```
 
-Open your browser to:
-```text
-http://localhost:8080
-```
+Access the dashboard at `http://localhost:8080` to inspect live events, test approval flows, and review agent configurations.
 
-* **Live Event Stream**: Watch real-time tokens, planning steps, tool invocations, and completion events over Server-Sent Events (SSE).
-* **Interactive Approval Testing**: Trigger high-risk tools and test approval modals in real time.
-* **Flight Recording**: Every test run is saved to `workspace/workbench/history.jsonl` for replay and inspection.
+### Command-Line Options
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--tui` | `false` | Launch full-screen interactive Bubble Tea dual-pane TUI |
+| `--prompt <string>` | `""` | Execute a single instruction and exit |
+| `--plan-only` | `false` | Run Manager Agent planner only and output the task DAG |
+| `--telegram` | `false` | Start the Telegram Bot remote gateway daemon |
+| `--watch-mail` | `true` | Enable background proactive Gmail watcher daemon |
+| `--live-logs` | `false` | Stream live operational telemetry to the console |
+| `--session <id>` | auto | Reconnect to an existing session ID in SQLite |
+| `--standalone` | `false` | Run in standalone mode without Layer 4 Python bridge |
+| `--workspace <dir>` | `workspace` | Working directory for session data and artifacts |
 
 ---
 
-## 🧪 Testing
+## Testing
 
-Me2 includes comprehensive unit, integration, and benchmark suites:
+Me2 includes test suites across Go and Python components:
 
 ```bash
-# Run all Go unit and tool tests
+# Run Go unit and tool tests
 go test -v ./test/tools/... ./test/gateway/...
 
-# Run Python Worker Agent tests with pytest
+# Run Python worker agent tests
 .venv/bin/pytest test/agents/ -v
 
-# Run Native Go tool performance benchmarks
+# Run Native Go performance benchmarks
 go run ./cmd/bench/tools
 ```
 
 ---
 
-## 🗺️ Roadmap
+## Documentation
 
-### ✅ Implemented & Verified
-- [x] Dual-engine architecture (Go Control Plane + Python Cognitive Plane)
-- [x] Secure anonymous pipe communication using NDJSON framing
-- [x] Manager Agent goal decomposition with zero unauthorized leaf tools
-- [x] Task scheduler with parallel task execution
-- [x] Safety Gatekeeper with configurable risk policies (`config/safety_policies.json`)
-- [x] Native tool engine (`sys`, `fs`, `git`, `net`, `workspace`)
-- [x] Browser automation via Playwright
-- [x] Artifact spillover handling for large payloads exceeding 100KB
-- [x] SQLite session governance and tool audit logging
-- [x] Embedded Developer Workbench and Flight Recorder (`cmd/bench-ui`)
-
-### 🚧 In Progress / Planned
-- [ ] Memory Layer (FAISS vector store, user profile grounding, background reflection)
-- [ ] Local Neural Audio Engine (Kokoro ONNX & Piper TTS voice synthesis)
-- [ ] Telegram Bot long-polling daemon integration
-- [ ] Web Browser Client Interface (REST / WebSocket / SSE dashboard)
-- [ ] Document RAG (PDF, DOCX, XLSX content extraction)
+- [ARCHITECTURE.md](ARCHITECTURE.md): Comprehensive 7-layer design, IPC bridge contracts, and session lifecycle.
+- [docs/MCP_AGENT_DEVELOPMENT_GUIDE.md](docs/MCP_AGENT_DEVELOPMENT_GUIDE.md): Authoring and integrating external MCP tools.
+- [guide/BASE_AGENT_DEVELOPMENT_GUIDE.md](guide/BASE_AGENT_DEVELOPMENT_GUIDE.md): Specialist worker agent development and prompt design.
+- [guide/TOOL_DEVELOPMENT_GUIDE.md](guide/TOOL_DEVELOPMENT_GUIDE.md): Adding native Go tools, input validation, and risk policies.
+- [guide/adapters/OBSERVER_ADAPTER_GUIDE.md](guide/adapters/OBSERVER_ADAPTER_GUIDE.md): Building custom client adapters and observer sinks.
+- [guide/README.md](guide/README.md): Index of core engine invariants and developer policies.
 
 ---
 
-## 📄 License
+## Roadmap
+
+### Current Capabilities
+
+- Dual-engine polyglot architecture (Go Control Plane + Python Cognitive Plane)
+- Layer 2 Manager Agent goal planning with topological DAG task scheduling
+- Zero-trust Safety Gatekeeper with configurable HITL risk policies
+- Native tool suite for filesystem, shell, process management, git, and Hyprland
+- Full Google Workspace integration (Gmail, Calendar, Tasks, Classroom) with proactive mail watcher
+- Local document parsing (PDF, DOCX, XLSX, TXT) and Whisper audio transcription
+- Model Context Protocol (MCP) client hub integration
+- 3-tier long-term memory vault with vector search and reflection
+- Multi-channel interfaces: Bubble Tea TUI, terminal REPL, single-prompt CLI, and Telegram bot
+- Embedded Developer Workbench with live SSE event streaming
+
+### Planned Features
+
+- Local neural voice synthesis (Kokoro ONNX & Piper TTS)
+- Full interactive web client dashboard (REST / WebSocket / SSE)
+- Mobile companion app for notifications and remote approvals
+
+---
+
+## Contributing
+
+Contributions are welcome. To get started:
+
+1. Fork the repository and create a feature branch (`git checkout -b feature/your-feature`).
+2. Ensure code follows conventions:
+   - Go: Format using `gofmt` and maintain idiomatic error handling.
+   - Python: Follow PEP 8 and include type annotations.
+3. Add tests in `test/` for new functionality.
+4. Verify that all tests pass (`go test ./...` and `pytest test/`).
+5. Open a pull request with a clear description of your changes.
+
+---
+
+## License
 
 This project is licensed under the [MIT License](LICENSE).
+
+---
+
+## Acknowledgments
+
+- [Charmbracelet](https://charm.sh) for Bubble Tea and Lip Gloss.
+- [Playwright](https://playwright.dev) for browser automation.
+- [Ollama](https://ollama.ai) for local model execution.
+- The Model Context Protocol (MCP) community for open agent tool standards.
