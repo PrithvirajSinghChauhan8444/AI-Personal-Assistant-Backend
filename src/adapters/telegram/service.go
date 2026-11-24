@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ type BotService struct {
 	client           BotClient
 	gw               *gateway.Gateway
 	sessionMgr       *SessionManager
+	restarter        Restarter
 	throttleInterval time.Duration
 	pollingTimeout   time.Duration
 	maxMessageLength int
@@ -53,15 +55,27 @@ func NewBotService(cfg Config) (*BotService, error) {
 		maxLen = DefaultMaxMessageLength
 	}
 
-	return &BotService{
+	restarter := cfg.Restarter
+	if restarter == nil {
+		restarter = NewProcessRestarter(ProcessRestarterConfig{})
+	}
+
+	bot := &BotService{
 		client:           cfg.Client,
 		gw:               cfg.Gateway,
 		sessionMgr:       NewSessionManager(cfg.AllowedUserIDs),
+		restarter:        restarter,
 		throttleInterval: throttle,
 		pollingTimeout:   timeout,
 		maxMessageLength: maxLen,
 		busyChats:        make(map[int64]bool),
-	}, nil
+	}
+
+	if pr, ok := restarter.(*ProcessRestarter); ok {
+		pr.RegisterShutdown(bot.Stop)
+	}
+
+	return bot, nil
 }
 
 // Start initiates the long-polling ingress loop in a background goroutine.
@@ -80,12 +94,22 @@ func (s *BotService) Start(ctx context.Context) error {
 	commands := []BotCommand{
 		{Command: "start", Description: "Start interacting with AI assistant"},
 		{Command: "help", Description: "Show available commands & instructions"},
+		{Command: "getfile", Description: "Send a file from your system to Telegram"},
 		{Command: "reset", Description: "Clear context and start fresh session"},
 		{Command: "status", Description: "View live execution and active tasks"},
+		{Command: "restart", Description: "Restart assistant server to apply changes"},
 		{Command: "approve", Description: "Authorize a paused HITL action"},
 		{Command: "deny", Description: "Reject a paused HITL action"},
 	}
 	_ = s.client.SetMyCommands(pollCtx, commands)
+
+	// Check if this process was launched via a previous /restart command
+	if s.restarter != nil {
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			_ = s.restarter.CheckPendingRestart(pollCtx, s.client)
+		}()
+	}
 
 	s.wg.Add(1)
 	go s.pollLoop(pollCtx)
@@ -256,7 +280,7 @@ func (s *BotService) handleCommand(ctx context.Context, chatID int64, userID int
 
 	switch cmd {
 	case "/start":
-		welcome := "👋 *Welcome to AI Personal Assistant*\n\n" + FormatHelp()
+		welcome := "👋 <b>Welcome to AI Personal Assistant</b>\n\n" + FormatHelp()
 		_, _ = s.client.SendMessage(ctx, chatID, welcome)
 
 	case "/help":
@@ -265,7 +289,7 @@ func (s *BotService) handleCommand(ctx context.Context, chatID int64, userID int
 	case "/reset", "/clear", "/new":
 		s.releaseChat(chatID)
 		newSessID := s.sessionMgr.ResetSession(chatID)
-		msg := fmt.Sprintf("🔄 *Session Reset*\nStarted fresh conversation session: `%s`", newSessID)
+		msg := fmt.Sprintf("🔄 <b>Session Reset</b>\nStarted fresh conversation session: <code>%s</code>", newSessID)
 		_, _ = s.client.SendMessage(ctx, chatID, msg)
 
 	case "/status":
@@ -279,9 +303,85 @@ func (s *BotService) handleCommand(ctx context.Context, chatID int64, userID int
 		feedback := strings.Join(parts[1:], " ")
 		s.resolveHITL(ctx, chatID, false, feedback)
 
+	case "/getfile", "/sendfile":
+		s.handleGetFileCommand(ctx, chatID, parts[1:])
+
+	case "/restart", "/reload":
+		s.handleRestartCommand(ctx, chatID, userID, parts[1:])
+
 	default:
-		_, _ = s.client.SendMessage(ctx, chatID, "❓ Unknown command. Send */help* for available options.")
+		_, _ = s.client.SendMessage(ctx, chatID, "❓ Unknown command. Send <b>/help</b> for available options.")
 	}
+}
+
+func (s *BotService) handleRestartCommand(ctx context.Context, chatID int64, userID int64, args []string) {
+	if len(args) > 0 {
+		lower := strings.ToLower(args[0])
+		if lower == "help" || lower == "-h" || lower == "--help" {
+			helpText := `🔄 <b>Restart Command Usage</b>
+━━━━━━━━━━━━━━━━━━━━━━━━━━
+• <b>/restart</b> — Rebuild latest code and restart server
+• <b>/restart quick</b> (or <b>no-build</b>) — Restart server without recompiling Go (applies Python, prompt & config changes immediately)
+• <b>/restart rebuild</b> — Force full binary recompile and restart
+• <b>/reload</b> — Alias for /restart`
+			_, _ = s.client.SendMessage(ctx, chatID, helpText)
+			return
+		}
+	}
+
+	if s.restarter == nil {
+		_, _ = s.client.SendMessage(ctx, chatID, "⚠️ <b>Error:</b> No process restarter configured on this server instance.")
+		return
+	}
+
+	rebuild := true
+	if len(args) > 0 {
+		lower := strings.ToLower(args[0])
+		if lower == "quick" || lower == "no-build" || lower == "skip-build" {
+			rebuild = false
+		} else if lower == "rebuild" || lower == "force" {
+			rebuild = true
+		}
+	}
+
+	// Release chat if a turn is busy
+	if s.isChatBusy(chatID) {
+		s.releaseChat(chatID)
+		_, _ = s.client.SendMessage(ctx, chatID, "⏳ <b>Canceling active turn and preparing server restart...</b>")
+	}
+
+	stepText := "• Step 1/2: Validating configuration & compiling binary...\nPlease wait a moment."
+	if !rebuild {
+		stepText = "• Step 1/1: Validating configuration & reloading server...\nPlease wait a moment."
+	}
+	msg := fmt.Sprintf("🔄 <b>Initiating server restart...</b>\n%s", stepText)
+	msgID, _ := s.client.SendMessage(ctx, chatID, msg)
+
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				fmt.Fprintf(os.Stderr, "Recovered from panic in restart handler: %v\n", r)
+			}
+		}()
+
+		req := RestartRequest{
+			ChatID:    chatID,
+			MessageID: msgID,
+			UserID:    userID,
+			Args:      args,
+			Rebuild:   rebuild,
+		}
+
+		err := s.restarter.Restart(context.Background(), req, s.client)
+		if err != nil {
+			errMsg := fmt.Sprintf("❌ <b>Restart aborted!</b>\n\n<pre>%s</pre>\nThe server is still running safely.", escapeTelegramHTML(err.Error()))
+			if msgID > 0 {
+				_ = s.client.EditMessageText(context.Background(), chatID, msgID, errMsg)
+			} else {
+				_, _ = s.client.SendMessage(context.Background(), chatID, errMsg)
+			}
+		}
+	}()
 }
 
 func (s *BotService) handleStatusCommand(ctx context.Context, chatID int64) {
@@ -302,7 +402,7 @@ func (s *BotService) handleStatusCommand(ctx context.Context, chatID int64) {
 		planText = fmt.Sprintf("%d subtasks planned", len(snap.Plan.SubTasks))
 	}
 
-	status := FormatStatus(snap.Phase, planText, worker, "", tool)
+	status := FormatStatusHTML(snap.Phase, planText, worker, "", tool)
 	_, _ = s.client.SendMessage(ctx, chatID, status)
 }
 
@@ -388,4 +488,89 @@ func (s *BotService) processCallbackHITL(ctx context.Context, cb *CallbackQuery,
 		updateText := fmt.Sprintf("✔ Decision recorded: *%s*", verdict)
 		_ = s.client.EditMessageText(ctx, cb.Message.Chat.ID, cb.Message.MessageID, updateText)
 	}
+}
+
+func (s *BotService) handleGetFileCommand(ctx context.Context, chatID int64, args []string) {
+	if len(args) == 0 {
+		usage := `📄 <b>File Dispatch Service</b>
+━━━━━━━━━━━━━━━━━━━━━━━━━━
+<b>Usage:</b> <code>/getfile &lt;file_path&gt;</code>
+<b>Examples:</b>
+• <code>/getfile ~/Documents/invoice.pdf</code>
+• <code>/getfile ./workspace/output.txt</code>
+• <code>/getfile /home/prit/report.docx</code>
+
+Files are uploaded directly to this chat from your system.`
+		_, _ = s.client.SendMessage(ctx, chatID, usage)
+		return
+	}
+
+	rawPath := strings.TrimSpace(strings.Join(args, " "))
+	rawPath = strings.Trim(rawPath, "\"'`")
+
+	if strings.HasPrefix(rawPath, "~") {
+		home, err := os.UserHomeDir()
+		if err == nil {
+			rawPath = filepath.Join(home, strings.TrimPrefix(rawPath, "~"))
+		}
+	}
+
+	cleanPath := filepath.Clean(rawPath)
+	stat, err := os.Stat(cleanPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("❌ <b>File Not Found</b>\n<code>%s</code> does not exist on your host system.", escapeTelegramHTML(cleanPath)))
+			return
+		}
+		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("❌ <b>Access Error</b>\nUnable to access file: %v", escapeTelegramHTML(err.Error())))
+		return
+	}
+
+	if stat.IsDir() {
+		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("📁 <b>Directory Specified</b>\n<code>%s</code> is a directory, not a file. Please specify a file path.", escapeTelegramHTML(cleanPath)))
+		return
+	}
+
+	fileSize := stat.Size()
+	const (
+		cloudLimit = 50 * 1024 * 1024   // 50 MB
+		localLimit = 2000 * 1024 * 1024 // 2 GB
+	)
+
+	isLocalServer := false
+	if hc, ok := s.client.(*HTTPBotClient); ok {
+		if !strings.Contains(hc.BaseURL(), "api.telegram.org") {
+			isLocalServer = true
+		}
+	}
+
+	if isLocalServer && fileSize > localLimit {
+		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("⚠️ <b>File Exceeds 2GB Limit</b>\nFile size (%s) exceeds Telegram's 2000MB limit.", formatBytes(fileSize)))
+		return
+	} else if !isLocalServer && fileSize > cloudLimit {
+		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("⚠️ <b>File Too Large (%s)</b>\nStandard Telegram cloud Bot API limits uploads to 50MB.\n\n💡 <b>Note:</b> Run a local Telegram Bot API server and set <code>TELEGRAM_API_URL</code> to transfer files up to 2GB.", formatBytes(fileSize)))
+		return
+	}
+
+	_ = s.client.SendChatAction(ctx, chatID, "upload_document")
+
+	caption := fmt.Sprintf("📄 %s (%s)", filepath.Base(cleanPath), formatBytes(fileSize))
+	err = s.client.SendDocument(ctx, chatID, cleanPath, caption)
+	if err != nil {
+		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("❌ <b>Upload Failed</b>\nFailed to deliver file to Telegram: %v", escapeTelegramHTML(err.Error())))
+		return
+	}
+}
+
+func formatBytes(bytes int64) string {
+	const unit = 1024
+	if bytes < unit {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	div, exp := int64(unit), 0
+	for n := bytes / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }

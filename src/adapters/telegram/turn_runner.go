@@ -2,7 +2,10 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -90,7 +93,7 @@ func (r *TurnRunner) Run(ctx context.Context) error {
 	go r.runTypingHeartbeat(ctx, heartbeatDone)
 
 	// Send initial status message
-	initialStatus := FormatStatus(r.currentPhase, "", "", "", "")
+	initialStatus := FormatStatusHTML(r.currentPhase, "", "", "", "")
 	if msgID, err := r.client.SendMessage(ctx, r.chatID, initialStatus); err == nil {
 		r.mu.Lock()
 		r.statusMsgID = msgID
@@ -164,6 +167,19 @@ func (r *TurnRunner) handleEvent(ctx context.Context, ev gateway.OutboundEvent) 
 
 	case gateway.EventToolResult:
 		r.activeTool = ""
+		if ev.ToolResult != nil && strings.EqualFold(ev.ToolResult.ToolName, "fs_share_file") && !ev.ToolResult.IsError {
+			filePath, caption := extractShareFileTarget(ev.ToolResult)
+			if filePath != "" {
+				go func(fp, cap string) {
+					_ = r.client.SendChatAction(context.Background(), r.chatID, "upload_document")
+					if err := r.client.SendDocument(context.Background(), r.chatID, fp, cap); err != nil {
+						r.mu.Lock()
+						r.answerBuffer.WriteString(fmt.Sprintf("\n⚠️ Failed to upload file %s to Telegram: %v\n", filepath.Base(fp), err))
+						r.mu.Unlock()
+					}
+				}(filePath, caption)
+			}
+		}
 		r.requestThrottledEditLocked(ctx)
 
 	case gateway.EventTokenChunk:
@@ -204,7 +220,7 @@ func (r *TurnRunner) requestThrottledEditLocked(ctx context.Context) {
 		return
 	}
 
-	newText := FormatStatus(r.currentPhase, r.planSummary, r.activeWorker, r.activeSubtask, r.activeTool)
+	newText := FormatStatusHTML(r.currentPhase, r.planSummary, r.activeWorker, r.activeSubtask, r.activeTool)
 	if newText == r.lastRenderedText {
 		return
 	}
@@ -222,7 +238,7 @@ func (r *TurnRunner) requestThrottledEditLocked(ctx context.Context) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			if r.pendingEdit && r.statusMsgID != 0 {
-				deferredText := FormatStatus(r.currentPhase, r.planSummary, r.activeWorker, r.activeSubtask, r.activeTool)
+				deferredText := FormatStatusHTML(r.currentPhase, r.planSummary, r.activeWorker, r.activeSubtask, r.activeTool)
 				if deferredText != r.lastRenderedText {
 					_ = r.client.EditMessageText(context.Background(), r.chatID, r.statusMsgID, deferredText)
 					r.lastRenderedText = deferredText
@@ -248,7 +264,7 @@ func (r *TurnRunner) handleHITLPromptLocked(ctx context.Context, hitl *gateway.H
 
 func (r *TurnRunner) finalizeTurnLocked(ctx context.Context, metrics *gateway.TurnMetrics) {
 	if r.statusMsgID != 0 {
-		_ = r.client.EditMessageText(ctx, r.chatID, r.statusMsgID, "✔ *Turn completed successfully.*")
+		_ = r.client.EditMessageText(ctx, r.chatID, r.statusMsgID, "✔ <b>Turn completed successfully.</b>")
 	}
 
 	finalAnswer := r.answerBuffer.String()
@@ -256,16 +272,55 @@ func (r *TurnRunner) finalizeTurnLocked(ctx context.Context, metrics *gateway.Tu
 		finalAnswer = "Turn completed successfully."
 	}
 
-	chunks := SplitMessage(finalAnswer, r.maxMessageLength)
-	for _, chunk := range chunks {
-		_, _ = r.client.SendMessage(ctx, r.chatID, chunk)
+	htmlFormatted := FormatToTelegramHTML(finalAnswer)
+	chunks := ChunkTelegramHTML(htmlFormatted, r.maxMessageLength)
+
+	// If response exceeds 5 messages or 18,000 characters, deliver as document attachment
+	if len(chunks) > 5 || len(htmlFormatted) > 18000 {
+		r.deliverAsDocumentLocked(ctx, finalAnswer, chunks, metrics)
+	} else {
+		for i, chunk := range chunks {
+			if i == len(chunks)-1 && metrics != nil {
+				footer := FormatMetricsHTML(metrics)
+				if footer != "" {
+					chunk += "\n\n" + footer
+				}
+			}
+			_, _ = r.client.SendMessage(ctx, r.chatID, chunk)
+		}
+	}
+}
+
+func (r *TurnRunner) deliverAsDocumentLocked(ctx context.Context, rawContent string, fallbackChunks []string, metrics *gateway.TurnMetrics) {
+	tmpDir, err := os.MkdirTemp("", "tg_doc_*")
+	if err == nil {
+		defer os.RemoveAll(tmpDir)
+		docPath := filepath.Join(tmpDir, "assistant_response.md")
+		if err := os.WriteFile(docPath, []byte(rawContent), 0644); err == nil {
+			summaryMsg := fmt.Sprintf("📄 <b>Complete Response Delivered as Document</b>\n\nThe response exceeds standard message limits (<i>%d characters</i>). Complete formatted output is attached below.", len(rawContent))
+			if metrics != nil {
+				footer := FormatMetricsHTML(metrics)
+				if footer != "" {
+					summaryMsg += "\n\n" + footer
+				}
+			}
+			_, _ = r.client.SendMessage(ctx, r.chatID, summaryMsg)
+			_ = r.client.SendChatAction(ctx, r.chatID, "upload_document")
+			if err := r.client.SendDocument(ctx, r.chatID, docPath, "📄 Complete Assistant Response"); err == nil {
+				return
+			}
+		}
 	}
 
-	if metrics != nil {
-		footer := FormatMetrics(metrics)
-		if footer != "" {
-			_, _ = r.client.SendMessage(ctx, r.chatID, footer)
+	// Fallback to sequential message delivery if document generation/upload failed
+	for i, chunk := range fallbackChunks {
+		if i == len(fallbackChunks)-1 && metrics != nil {
+			footer := FormatMetricsHTML(metrics)
+			if footer != "" {
+				chunk += "\n\n" + footer
+			}
 		}
+		_, _ = r.client.SendMessage(ctx, r.chatID, chunk)
 	}
 }
 
@@ -276,10 +331,33 @@ func (r *TurnRunner) sendErrorMessage(ctx context.Context, errMsg string) {
 }
 
 func (r *TurnRunner) sendErrorMessageLocked(ctx context.Context, errMsg string) {
-	msg := fmt.Sprintf("✖ *Error:* %s", errMsg)
+	msg := fmt.Sprintf("✖ <b>Error:</b> %s", escapeTelegramHTML(errMsg))
 	if r.statusMsgID != 0 {
 		_ = r.client.EditMessageText(ctx, r.chatID, r.statusMsgID, msg)
 	} else {
 		_, _ = r.client.SendMessage(ctx, r.chatID, msg)
 	}
+}
+
+func extractShareFileTarget(res *gateway.ToolResultInfo) (string, string) {
+	if res == nil {
+		return "", ""
+	}
+	filePath := res.ArtifactPath
+	caption := ""
+
+	if res.Output != "" {
+		var payload struct {
+			FilePath string `json:"path"`
+			Caption  string `json:"caption"`
+		}
+		if err := json.Unmarshal([]byte(res.Output), &payload); err == nil {
+			if payload.FilePath != "" {
+				filePath = payload.FilePath
+			}
+			caption = payload.Caption
+		}
+	}
+
+	return filePath, caption
 }

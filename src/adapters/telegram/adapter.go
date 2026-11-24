@@ -94,6 +94,15 @@ func (a *TelegramAdapter) OnEvent(ctx context.Context, ev gateway.OutboundEvent)
 
 	case gateway.EventToolResult:
 		a.activeTool = ""
+		if ev.ToolResult != nil && strings.EqualFold(ev.ToolResult.ToolName, "fs_share_file") && !ev.ToolResult.IsError {
+			filePath, caption := extractShareFileTarget(ev.ToolResult)
+			if filePath != "" {
+				go func(fp, cap string) {
+					_ = a.client.SendChatAction(context.Background(), a.chatID, "upload_document")
+					_ = a.client.SendDocument(context.Background(), a.chatID, fp, cap)
+				}(filePath, caption)
+			}
+		}
 		a.requestThrottledEdit(ctx)
 
 	case gateway.EventTokenChunk:
@@ -182,7 +191,7 @@ func (a *TelegramAdapter) requestThrottledEdit(ctx context.Context) {
 }
 
 func (a *TelegramAdapter) buildStatusMessage() string {
-	return FormatStatus(a.currentPhase, a.planSummary, a.activeWorker, a.activeSubtask, a.activeTool)
+	return FormatStatusHTML(a.currentPhase, a.planSummary, a.activeWorker, a.activeSubtask, a.activeTool)
 }
 
 func (a *TelegramAdapter) handleHITLPrompt(ctx context.Context, hitl *gateway.HITLApprovalPrompt) {
@@ -200,24 +209,24 @@ func (a *TelegramAdapter) finalizeTurn(ctx context.Context, metrics *gateway.Tur
 	}
 
 	if a.statusMsgID != 0 {
-		_ = a.client.EditMessageText(ctx, a.chatID, a.statusMsgID, "✔ *Turn completed successfully.*")
+		_ = a.client.EditMessageText(ctx, a.chatID, a.statusMsgID, "✔ <b>Turn completed successfully.</b>")
 	}
 
-	chunks := SplitMessage(finalAnswer, DefaultMaxMessageLength)
-	for _, chunk := range chunks {
-		_, _ = a.client.SendMessage(ctx, a.chatID, chunk)
-	}
-
-	if metrics != nil {
-		footer := FormatMetrics(metrics)
-		if footer != "" {
-			_, _ = a.client.SendMessage(ctx, a.chatID, footer)
+	htmlFormatted := FormatToTelegramHTML(finalAnswer)
+	chunks := ChunkTelegramHTML(htmlFormatted, DefaultMaxMessageLength)
+	for i, chunk := range chunks {
+		if i == len(chunks)-1 && metrics != nil {
+			footer := FormatMetricsHTML(metrics)
+			if footer != "" {
+				chunk += "\n\n" + footer
+			}
 		}
+		_, _ = a.client.SendMessage(ctx, a.chatID, chunk)
 	}
 }
 
 func (a *TelegramAdapter) handleError(ctx context.Context, errMsg string) {
-	msg := fmt.Sprintf("✖ *Error:* %s", errMsg)
+	msg := fmt.Sprintf("✖ <b>Error:</b> %s", escapeTelegramHTML(errMsg))
 	if a.statusMsgID != 0 {
 		_ = a.client.EditMessageText(ctx, a.chatID, a.statusMsgID, msg)
 	} else {

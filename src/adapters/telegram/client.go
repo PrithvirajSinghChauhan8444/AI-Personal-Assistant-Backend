@@ -7,7 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +24,7 @@ type BotClient interface {
 	EditMessageText(ctx context.Context, chatID int64, messageID int, text string) error
 	EditMessageTextWithMarkup(ctx context.Context, chatID int64, messageID int, text string, markup *InlineKeyboardMarkup) error
 	SendChatAction(ctx context.Context, chatID int64, action string) error
+	SendDocument(ctx context.Context, chatID int64, filePath string, caption string) error
 	GetUpdates(ctx context.Context, offset int, timeout int) ([]Update, error)
 	AnswerCallbackQuery(ctx context.Context, callbackQueryID string, text string) error
 	SetMyCommands(ctx context.Context, commands []BotCommand) error
@@ -27,10 +32,11 @@ type BotClient interface {
 
 // HTTPBotClient implements BotClient using direct HTTP calls to api.telegram.org.
 type HTTPBotClient struct {
-	token      string
-	apiClient  *http.Client
-	pollClient *http.Client
-	baseURL    string
+	token        string
+	apiClient    *http.Client
+	pollClient   *http.Client
+	uploadClient *http.Client
+	baseURL      string
 }
 
 // NewHTTPBotClient creates a real Telegram Bot client.
@@ -39,14 +45,16 @@ func NewHTTPBotClient(token string, httpClient *http.Client) *HTTPBotClient {
 	if apiClient == nil {
 		apiClient = &http.Client{Timeout: 15 * time.Second}
 	}
-	// Long-polling client must not terminate prematurely before Telegram's poll timeout
+	// Long-polling and file upload clients must not terminate prematurely before request completion
 	pollClient := &http.Client{Timeout: 0}
+	uploadClient := &http.Client{Timeout: 0}
 
 	return &HTTPBotClient{
-		token:      token,
-		apiClient:  apiClient,
-		pollClient: pollClient,
-		baseURL:    "https://api.telegram.org",
+		token:        token,
+		apiClient:    apiClient,
+		pollClient:   pollClient,
+		uploadClient: uploadClient,
+		baseURL:      "https://api.telegram.org",
 	}
 }
 
@@ -55,15 +63,35 @@ func (c *HTTPBotClient) SetBaseURL(url string) {
 	c.baseURL = url
 }
 
+// BaseURL returns the currently configured base URL.
+func (c *HTTPBotClient) BaseURL() string {
+	return c.baseURL
+}
+
+func detectParseMode(text string) ParseMode {
+	if strings.Contains(text, "<") && strings.Contains(text, ">") {
+		lower := strings.ToLower(text)
+		if strings.Contains(lower, "<b>") || strings.Contains(lower, "<i>") ||
+			strings.Contains(lower, "<code>") || strings.Contains(lower, "<pre>") ||
+			strings.Contains(lower, "<blockquote>") || strings.Contains(lower, "<a href=") ||
+			strings.Contains(lower, "<s>") || strings.Contains(lower, "<u>") ||
+			strings.Contains(lower, "<tg-spoiler>") {
+			return ParseModeHTML
+		}
+	}
+	return ParseModeMarkdown
+}
+
 func (c *HTTPBotClient) SendMessage(ctx context.Context, chatID int64, text string) (int, error) {
 	return c.SendMessageWithMarkup(ctx, chatID, text, nil)
 }
 
 func (c *HTTPBotClient) SendMessageWithMarkup(ctx context.Context, chatID int64, text string, markup *InlineKeyboardMarkup) (int, error) {
+	mode := detectParseMode(text)
 	payload := map[string]interface{}{
 		"chat_id":    chatID,
 		"text":       text,
-		"parse_mode": string(ParseModeMarkdown),
+		"parse_mode": string(mode),
 	}
 	if markup != nil {
 		payload["reply_markup"] = markup
@@ -82,9 +110,12 @@ func (c *HTTPBotClient) SendMessageWithMarkup(ctx context.Context, chatID int64,
 		return res.Result.MessageID, nil
 	}
 
-	// Fallback: If Markdown parsing failed, retry as raw plain text without parse_mode
+	// Fallback: If markup/HTML parsing failed, retry as stripped raw plain text without parse_mode
 	if isEntityParseError(err, res.Description) {
 		delete(payload, "parse_mode")
+		if mode == ParseModeHTML {
+			payload["text"] = StripHTMLTags(text)
+		}
 		fallbackErr := c.postJSON(ctx, "sendMessage", payload, &res)
 		if fallbackErr == nil && res.OK {
 			return res.Result.MessageID, nil
@@ -102,11 +133,12 @@ func (c *HTTPBotClient) EditMessageText(ctx context.Context, chatID int64, messa
 }
 
 func (c *HTTPBotClient) EditMessageTextWithMarkup(ctx context.Context, chatID int64, messageID int, text string, markup *InlineKeyboardMarkup) error {
+	mode := detectParseMode(text)
 	payload := map[string]interface{}{
 		"chat_id":    chatID,
 		"message_id": messageID,
 		"text":       text,
-		"parse_mode": string(ParseModeMarkdown),
+		"parse_mode": string(mode),
 	}
 	if markup != nil {
 		payload["reply_markup"] = markup
@@ -127,9 +159,12 @@ func (c *HTTPBotClient) EditMessageTextWithMarkup(ctx context.Context, chatID in
 		return nil
 	}
 
-	// Fallback: If Markdown parsing failed, retry as raw plain text without parse_mode
+	// Fallback: If markup/HTML parsing failed, retry as stripped raw plain text without parse_mode
 	if isEntityParseError(err, res.Description) {
 		delete(payload, "parse_mode")
+		if mode == ParseModeHTML {
+			payload["text"] = StripHTMLTags(text)
+		}
 		fallbackErr := c.postJSON(ctx, "editMessageText", payload, &res)
 		if fallbackErr == nil && res.OK {
 			return nil
@@ -161,6 +196,84 @@ func (c *HTTPBotClient) SendChatAction(ctx context.Context, chatID int64, action
 	}
 	if !res.OK {
 		return fmt.Errorf("telegram sendChatAction error: %s", res.Description)
+	}
+	return nil
+}
+
+// SendDocument uploads and sends a file from disk to Telegram as a document via multipart/form-data streaming.
+func (c *HTTPBotClient) SendDocument(ctx context.Context, chatID int64, filePath string, caption string) error {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return fmt.Errorf("failed to open document %q: %w", filePath, err)
+	}
+	defer file.Close()
+
+	stat, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat document %q: %w", filePath, err)
+	}
+	if stat.IsDir() {
+		return fmt.Errorf("cannot send directory %q as document", filePath)
+	}
+
+	pr, pw := io.Pipe()
+	bodyWriter := multipart.NewWriter(pw)
+
+	go func() {
+		var writeErr error
+		defer func() {
+			if writeErr != nil {
+				_ = pw.CloseWithError(writeErr)
+			} else {
+				_ = pw.Close()
+			}
+		}()
+
+		if writeErr = bodyWriter.WriteField("chat_id", strconv.FormatInt(chatID, 10)); writeErr != nil {
+			return
+		}
+		if caption != "" {
+			if writeErr = bodyWriter.WriteField("caption", caption); writeErr != nil {
+				return
+			}
+		}
+
+		part, errCreate := bodyWriter.CreateFormFile("document", filepath.Base(filePath))
+		if errCreate != nil {
+			writeErr = errCreate
+			return
+		}
+
+		if _, errCopy := io.Copy(part, file); errCopy != nil {
+			writeErr = errCopy
+			return
+		}
+
+		writeErr = bodyWriter.Close()
+	}()
+
+	url := fmt.Sprintf("%s/bot%s/sendDocument", c.baseURL, c.token)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, pr)
+	if err != nil {
+		return fmt.Errorf("failed to create sendDocument request: %w", err)
+	}
+	req.Header.Set("Content-Type", bodyWriter.FormDataContentType())
+
+	resp, err := c.uploadClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("sendDocument request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	var res struct {
+		OK          bool   `json:"ok"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return fmt.Errorf("failed to decode sendDocument response: %w", err)
+	}
+	if !res.OK {
+		return fmt.Errorf("telegram sendDocument error: %s", res.Description)
 	}
 	return nil
 }
@@ -316,6 +429,13 @@ func isEntityParseError(err error, description string) bool {
 	return false
 }
 
+// MockSentDocument records a document upload via SendDocument.
+type MockSentDocument struct {
+	ChatID   int64
+	FilePath string
+	Caption  string
+}
+
 // MockBotClient records operations for unit testing.
 type MockBotClient struct {
 	mu                 sync.Mutex
@@ -323,6 +443,7 @@ type MockBotClient struct {
 	SentMarkups        []*InlineKeyboardMarkup
 	EditedTexts        []string
 	ChatActions        []string
+	SentDocuments      []MockSentDocument
 	NextMsgID          int
 	UpdatesQueue       []Update
 	Callbacks          []string
@@ -364,6 +485,17 @@ func (m *MockBotClient) SendChatAction(ctx context.Context, chatID int64, action
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ChatActions = append(m.ChatActions, action)
+	return nil
+}
+
+func (m *MockBotClient) SendDocument(ctx context.Context, chatID int64, filePath string, caption string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.SentDocuments = append(m.SentDocuments, MockSentDocument{
+		ChatID:   chatID,
+		FilePath: filePath,
+		Caption:  caption,
+	})
 	return nil
 }
 
@@ -423,6 +555,15 @@ func (m *MockBotClient) GetChatActions() []string {
 	defer m.mu.Unlock()
 	copied := make([]string, len(m.ChatActions))
 	copy(copied, m.ChatActions)
+	return copied
+}
+
+// GetSentDocuments returns a thread-safe copy of all documents sent.
+func (m *MockBotClient) GetSentDocuments() []MockSentDocument {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	copied := make([]MockSentDocument, len(m.SentDocuments))
+	copy(copied, m.SentDocuments)
 	return copied
 }
 
