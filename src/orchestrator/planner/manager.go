@@ -65,12 +65,13 @@ func (m *ManagerAgent) Plan(ctx context.Context, goal string, contextData map[st
 	// Direct delegation if attached caller is the Python Manager Bridge
 	if bridge, ok := m.llm.(*PythonManagerBridge); ok {
 		plan, err := bridge.Plan(ctx, goal, contextData, chatHistory)
-		if err == nil {
-			if normErr := m.validateAndNormalizePlan(plan, goal); normErr != nil {
-				return nil, normErr
-			}
-			return plan, nil
+		if err != nil {
+			return nil, fmt.Errorf("manager planning failed: %w", err)
 		}
+		if normErr := m.validateAndNormalizePlan(plan, goal); normErr != nil {
+			return nil, normErr
+		}
+		return plan, nil
 	}
 
 	sysPrompt := BuildPlannerSystemPrompt(m.workers, m.promptFilePath)

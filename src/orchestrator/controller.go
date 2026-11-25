@@ -41,6 +41,7 @@ type Controller struct {
 	executor         TurnExecutor
 	spillover        *ArtifactSpillover
 	hitlRequester    HITLRequester
+	taskRouter       *router.TaskRouter
 	activeDAGs       sync.Map // sessionID -> *activeDAGContext
 	interceptors     sync.Map // id -> TaskInterceptor
 	agentsConfigPath string
@@ -104,6 +105,7 @@ func NewController(cfg ControllerConfig) *Controller {
 		executor:         exec,
 		spillover:        spill,
 		hitlRequester:    cfg.HITLRequester,
+		taskRouter:       router.NewTaskRouterWithConfig(agentsCfgPath, ""),
 		agentsConfigPath: agentsCfgPath,
 	}
 }
@@ -280,102 +282,13 @@ func (c *Controller) Orchestrate(
 ) (string, error) {
 	startTime := time.Now()
 
-	// 1. Transition to Planning phase and emit planning start notification
-	eventCh <- gateway.OutboundEvent{
-		SessionID: turn.SessionID,
-		TurnID:    turn.TurnID,
-		TraceID:   turn.TraceID,
-		Type:      gateway.EventPhaseChange,
-		Phase:     gateway.PhasePlanning,
-		AgentName: "Manager",
-		Timestamp: startTime,
-		StatusMsg: "Entering Planning phase. Decomposing user request...",
-	}
-
-	eventCh <- gateway.OutboundEvent{
-		SessionID: turn.SessionID,
-		TurnID:    turn.TurnID,
-		TraceID:   turn.TraceID,
-		Type:      gateway.EventStatusUpdate,
-		AgentName: "Manager",
-		Timestamp: startTime,
-		StatusMsg: "Decomposing user request into actionable TaskPlan DAG...",
-	}
-
-	// 2. LLM Cognitive Planning via Manager Agent
-	plan, err := c.planTurn(ctx, turn)
+	plan, err := c.resolvePlan(ctx, turn, eventCh)
 	if err != nil {
-		eventCh <- gateway.OutboundEvent{
-			SessionID: turn.SessionID,
-			TurnID:    turn.TurnID,
-			TraceID:   turn.TraceID,
-			Type:      gateway.EventPlanDiagnostic,
-			AgentName: "Manager",
-			Timestamp: time.Now().UTC(),
-			StatusMsg: fmt.Sprintf("Planning diagnostic: %v", err),
-			Diagnostic: &gateway.PlanDiagnosticInfo{
-				Goal:              turn.Prompt,
-				Reason:            fmt.Sprintf("Manager planning failed: %v", err),
-				FallbackTriggered: false,
-				Error:             err.Error(),
-			},
-		}
-		eventCh <- gateway.OutboundEvent{
-			SessionID: turn.SessionID,
-			TurnID:    turn.TurnID,
-			TraceID:   turn.TraceID,
-			Type:      gateway.EventPhaseChange,
-			Phase:     gateway.PhaseFailed,
-			AgentName: "Manager",
-			Timestamp: time.Now().UTC(),
-			StatusMsg: "Planning failed.",
-		}
-		return "", fmt.Errorf("manager planning failed: %w", err)
+		return "", err
 	}
 
 	c.appendTerminalSummarizerIfEnabled(plan, turn)
-
-	// Emit structured PlanCreated event
-	subtaskItems := make([]gateway.SubtaskItemInfo, len(plan.SubTasks))
-	for i, st := range plan.SubTasks {
-		subtaskItems[i] = gateway.SubtaskItemInfo{
-			ID:               st.ID,
-			Description:      st.Description,
-			AssignedWorker:   st.GetWorker(),
-			DependsOn:        st.DependsOn,
-			Status:           string(st.Status),
-			ConfidenceScore:  st.ConfidenceScore,
-			ConfidenceReason: st.ConfidenceReason,
-			InputContext:     st.InputContext,
-		}
-	}
-
-	eventCh <- gateway.OutboundEvent{
-		SessionID: turn.SessionID,
-		TurnID:    turn.TurnID,
-		TraceID:   turn.TraceID,
-		Type:      gateway.EventPlanCreated,
-		AgentName: "Manager",
-		Timestamp: time.Now().UTC(),
-		Plan: &gateway.PlanInfo{
-			PlanID:      plan.PlanID,
-			PrimaryGoal: plan.PrimaryGoal,
-			SubTasks:    subtaskItems,
-		},
-	}
-
-	c.emitPlanThought(turn.SessionID, turn.TraceID, plan, eventCh)
-
-	// Emit thought completion boundary for the planning phase
-	eventCh <- gateway.OutboundEvent{
-		SessionID: turn.SessionID,
-		TurnID:    turn.TurnID,
-		TraceID:   turn.TraceID,
-		Type:      gateway.EventThoughtComplete,
-		AgentName: "Manager",
-		Timestamp: time.Now().UTC(),
-		StatusMsg: "Manager planning completed. Beginning task execution.",
-	}
+	c.emitPlanEvents(turn, plan, eventCh)
 
 	// 3. Task Scheduler walks the DAG
 	sched := scheduler.NewTaskScheduler(plan, scheduler.Config{
@@ -417,14 +330,7 @@ func (c *Controller) Orchestrate(
 	accumulator := &stringAccumulator{}
 	c.executeScheduledDAG(ctx, sched, turn, accumulator, eventCh)
 
-	finalResponse := accumulator.String()
-	for i := len(plan.SubTasks) - 1; i >= 0; i-- {
-		st := plan.SubTasks[i]
-		if strings.EqualFold(st.GetWorker(), "summarizer") && st.Status == planner.StatusCompleted && strings.TrimSpace(st.Output) != "" {
-			finalResponse = st.Output
-			break
-		}
-	}
+	finalResponse := selectFinalResponse(plan, accumulator.String())
 
 	// 4. Emit final turn completion event with telemetry
 	duration := time.Since(startTime).Milliseconds()
@@ -456,6 +362,159 @@ func (c *Controller) Orchestrate(
 	}
 
 	return finalResponse, nil
+}
+
+func (c *Controller) resolvePlan(
+	ctx context.Context,
+	turn TurnContext,
+	eventCh chan<- gateway.OutboundEvent,
+) (*planner.TaskPlan, error) {
+	if c.taskRouter != nil {
+		decision := c.taskRouter.Resolve(gateway.InboundTurnRequest{
+			TargetAgent: turn.TargetAgent,
+			Prompt:      turn.Prompt,
+		})
+		if decision.Type == router.RouteFastPath {
+			eventCh <- gateway.OutboundEvent{
+				SessionID: turn.SessionID,
+				TurnID:    turn.TurnID,
+				TraceID:   turn.TraceID,
+				Type:      gateway.EventStatusUpdate,
+				AgentName: "Router",
+				Timestamp: time.Now().UTC(),
+				StatusMsg: fmt.Sprintf("Fast-path routing directly to @%s...", decision.TargetAgent),
+			}
+			return buildFastPathPlan(decision), nil
+		}
+	}
+
+	startTime := time.Now()
+	eventCh <- gateway.OutboundEvent{
+		SessionID: turn.SessionID,
+		TurnID:    turn.TurnID,
+		TraceID:   turn.TraceID,
+		Type:      gateway.EventPhaseChange,
+		Phase:     gateway.PhasePlanning,
+		AgentName: "Manager",
+		Timestamp: startTime,
+		StatusMsg: "Entering Planning phase. Decomposing user request...",
+	}
+
+	eventCh <- gateway.OutboundEvent{
+		SessionID: turn.SessionID,
+		TurnID:    turn.TurnID,
+		TraceID:   turn.TraceID,
+		Type:      gateway.EventStatusUpdate,
+		AgentName: "Manager",
+		Timestamp: startTime,
+		StatusMsg: "Decomposing user request into actionable TaskPlan DAG...",
+	}
+
+	plan, err := c.planTurn(ctx, turn)
+	if err != nil {
+		eventCh <- gateway.OutboundEvent{
+			SessionID: turn.SessionID,
+			TurnID:    turn.TurnID,
+			TraceID:   turn.TraceID,
+			Type:      gateway.EventPlanDiagnostic,
+			AgentName: "Manager",
+			Timestamp: time.Now().UTC(),
+			StatusMsg: fmt.Sprintf("Planning diagnostic: %v", err),
+			Diagnostic: &gateway.PlanDiagnosticInfo{
+				Goal:              turn.Prompt,
+				Reason:            fmt.Sprintf("Manager planning failed: %v", err),
+				FallbackTriggered: false,
+				Error:             err.Error(),
+			},
+		}
+		eventCh <- gateway.OutboundEvent{
+			SessionID: turn.SessionID,
+			TurnID:    turn.TurnID,
+			TraceID:   turn.TraceID,
+			Type:      gateway.EventPhaseChange,
+			Phase:     gateway.PhaseFailed,
+			AgentName: "Manager",
+			Timestamp: time.Now().UTC(),
+			StatusMsg: "Planning failed.",
+		}
+		return nil, fmt.Errorf("manager planning failed: %w", err)
+	}
+
+	return plan, nil
+}
+
+func buildFastPathPlan(decision router.RouteDecision) *planner.TaskPlan {
+	return &planner.TaskPlan{
+		PrimaryGoal: decision.Prompt,
+		SubTasks: []planner.SubTask{
+			{
+				ID:               "task_1",
+				Description:      decision.Prompt,
+				AssignedWorker:   decision.TargetAgent,
+				AssignedAgent:    decision.TargetAgent,
+				DependsOn:        []string{},
+				Status:           planner.StatusPending,
+				ConfidenceScore:  1.0,
+				ConfidenceReason: "Direct fast-path routing",
+			},
+		},
+	}
+}
+
+func (c *Controller) emitPlanEvents(
+	turn TurnContext,
+	plan *planner.TaskPlan,
+	eventCh chan<- gateway.OutboundEvent,
+) {
+	subtaskItems := make([]gateway.SubtaskItemInfo, len(plan.SubTasks))
+	for i, st := range plan.SubTasks {
+		subtaskItems[i] = gateway.SubtaskItemInfo{
+			ID:               st.ID,
+			Description:      st.Description,
+			AssignedWorker:   st.GetWorker(),
+			DependsOn:        st.DependsOn,
+			Status:           string(st.Status),
+			ConfidenceScore:  st.ConfidenceScore,
+			ConfidenceReason: st.ConfidenceReason,
+			InputContext:     st.InputContext,
+		}
+	}
+
+	eventCh <- gateway.OutboundEvent{
+		SessionID: turn.SessionID,
+		TurnID:    turn.TurnID,
+		TraceID:   turn.TraceID,
+		Type:      gateway.EventPlanCreated,
+		AgentName: "Manager",
+		Timestamp: time.Now().UTC(),
+		Plan: &gateway.PlanInfo{
+			PlanID:      plan.PlanID,
+			PrimaryGoal: plan.PrimaryGoal,
+			SubTasks:    subtaskItems,
+		},
+	}
+
+	c.emitPlanThought(turn.SessionID, turn.TraceID, plan, eventCh)
+
+	eventCh <- gateway.OutboundEvent{
+		SessionID: turn.SessionID,
+		TurnID:    turn.TurnID,
+		TraceID:   turn.TraceID,
+		Type:      gateway.EventThoughtComplete,
+		AgentName: "Manager",
+		Timestamp: time.Now().UTC(),
+		StatusMsg: "Manager planning completed. Beginning task execution.",
+	}
+}
+
+func selectFinalResponse(plan *planner.TaskPlan, accumulated string) string {
+	for i := len(plan.SubTasks) - 1; i >= 0; i-- {
+		st := plan.SubTasks[i]
+		if strings.EqualFold(st.GetWorker(), "summarizer") && st.Status == planner.StatusCompleted && strings.TrimSpace(st.Output) != "" {
+			return st.Output
+		}
+	}
+	return accumulated
 }
 
 func (c *Controller) planTurn(ctx context.Context, turn TurnContext) (*planner.TaskPlan, error) {
@@ -562,69 +621,18 @@ func (c *Controller) executeSubTask(
 		return true
 	})
 	if beforeErr != nil {
-		_ = sched.MarkFailed(t.ID, beforeErr.Error())
-		eventCh <- gateway.OutboundEvent{
-			SessionID: turn.SessionID,
-			TurnID:    subtaskTurnID,
-			TraceID:   turn.TraceID,
-			Type:      gateway.EventSubtaskFailed,
-			AgentName: targetWorker,
-			Timestamp: time.Now().UTC(),
-			StatusMsg: fmt.Sprintf("Subtask %s denied by interceptor: %v", t.ID, beforeErr),
-			Error:     beforeErr.Error(),
-			Subtask: &gateway.SubtaskEventInfo{
-				SubtaskID:   t.ID,
-				Worker:      targetWorker,
-				Description: t.Description,
-				Status:      "FAILED",
-				Error:       beforeErr.Error(),
-			},
-		}
-		eventCh <- gateway.OutboundEvent{
-			SessionID: turn.SessionID,
-			TurnID:    subtaskTurnID,
-			TraceID:   turn.TraceID,
-			Type:      gateway.EventTurnError,
-			AgentName: targetWorker,
-			Timestamp: time.Now().UTC(),
-			Error:     beforeErr.Error(),
-		}
+		statusMsg := fmt.Sprintf("Subtask %s denied by interceptor: %v", t.ID, beforeErr)
+		emitSubtaskRejected(sched, t, turn, subtaskTurnID, targetWorker, beforeErr.Error(), statusMsg, eventCh)
 		return
 	}
 
 	// Verify that the targetWorker is currently active and enabled in configuration
 	if targetWorker != "echo" && targetWorker != "system" {
-		activeManifests, err := manifest.LoadActiveManifests("", "")
+		activeManifests, err := manifest.LoadActiveManifests(c.agentsConfigPath, "")
 		if err == nil && len(activeManifests) > 0 {
 			if _, isActive := activeManifests[targetWorker]; !isActive {
 				errReason := fmt.Sprintf("subtask %s requires worker %q which is currently disabled in config/agents.json. Please enable %q to execute this task", t.ID, targetWorker, targetWorker)
-				_ = sched.MarkFailed(t.ID, errReason)
-				eventCh <- gateway.OutboundEvent{
-					SessionID: turn.SessionID,
-					TurnID:    subtaskTurnID,
-					TraceID:   turn.TraceID,
-					Type:      gateway.EventSubtaskFailed,
-					AgentName: targetWorker,
-					Timestamp: time.Now().UTC(),
-					StatusMsg: errReason,
-					Error:     errReason,
-					Subtask: &gateway.SubtaskEventInfo{
-						SubtaskID:   t.ID,
-						Worker:      targetWorker,
-						Description: t.Description,
-						Status:      "FAILED",
-						Error:       errReason,
-					},
-				}
-				eventCh <- gateway.OutboundEvent{
-					SessionID: turn.SessionID,
-					TurnID:    subtaskTurnID,
-					TraceID:   turn.TraceID,
-					Type:      gateway.EventTurnError,
-					AgentName: targetWorker,
-					Timestamp: time.Now().UTC(),
-					Error:     errReason,
-				}
+				emitSubtaskRejected(sched, t, turn, subtaskTurnID, targetWorker, errReason, errReason, eventCh)
 				return
 			}
 		}
@@ -633,33 +641,8 @@ func (c *Controller) executeSubTask(
 	// Safety Gatekeeper check
 	eval := c.gatekeeper.Evaluate(targetWorker, turn.Trigger, turn.AllowedCapabilities)
 	if !eval.Allowed {
-		_ = sched.MarkFailed(t.ID, eval.Reason)
-		eventCh <- gateway.OutboundEvent{
-			SessionID: turn.SessionID,
-			TurnID:    subtaskTurnID,
-			TraceID:   turn.TraceID,
-			Type:      gateway.EventSubtaskFailed,
-			AgentName: targetWorker,
-			Timestamp: time.Now().UTC(),
-			StatusMsg: fmt.Sprintf("Subtask %s denied by safety gatekeeper: %s", t.ID, eval.Reason),
-			Error:     eval.Reason,
-			Subtask: &gateway.SubtaskEventInfo{
-				SubtaskID:   t.ID,
-				Worker:      targetWorker,
-				Description: t.Description,
-				Status:      "FAILED",
-				Error:       eval.Reason,
-			},
-		}
-		eventCh <- gateway.OutboundEvent{
-			SessionID: turn.SessionID,
-			TurnID:    subtaskTurnID,
-			TraceID:   turn.TraceID,
-			Type:      gateway.EventTurnError,
-			AgentName: targetWorker,
-			Timestamp: time.Now().UTC(),
-			Error:     eval.Reason,
-		}
+		statusMsg := fmt.Sprintf("Subtask %s denied by safety gatekeeper: %s", t.ID, eval.Reason)
+		emitSubtaskRejected(sched, t, turn, subtaskTurnID, targetWorker, eval.Reason, statusMsg, eventCh)
 		return
 	}
 
@@ -967,18 +950,62 @@ func (c *Controller) isSummarizerEnabled() bool {
 	return c.IsSummarizerEnabled()
 }
 
-// appendTerminalSummarizerIfEnabled attaches a terminal summarizer subtask to the DAG
-// to synthesize and summarize overall results of all preceding subtasks upon task completion.
-func (c *Controller) appendTerminalSummarizerIfEnabled(plan *planner.TaskPlan, turn TurnContext) {
+func emitSubtaskRejected(
+	sched *scheduler.TaskScheduler,
+	t *planner.SubTask,
+	turn TurnContext,
+	subtaskTurnID string,
+	targetWorker string,
+	reason string,
+	statusMsg string,
+	eventCh chan<- gateway.OutboundEvent,
+) {
+	_ = sched.MarkFailed(t.ID, reason)
+	eventCh <- gateway.OutboundEvent{
+		SessionID: turn.SessionID,
+		TurnID:    subtaskTurnID,
+		TraceID:   turn.TraceID,
+		Type:      gateway.EventSubtaskFailed,
+		AgentName: targetWorker,
+		Timestamp: time.Now().UTC(),
+		StatusMsg: statusMsg,
+		Error:     reason,
+		Subtask: &gateway.SubtaskEventInfo{
+			SubtaskID:   t.ID,
+			Worker:      targetWorker,
+			Description: t.Description,
+			Status:      "FAILED",
+			Error:       reason,
+		},
+	}
+	eventCh <- gateway.OutboundEvent{
+		SessionID: turn.SessionID,
+		TurnID:    subtaskTurnID,
+		TraceID:   turn.TraceID,
+		Type:      gateway.EventTurnError,
+		AgentName: targetWorker,
+		Timestamp: time.Now().UTC(),
+		Error:     reason,
+	}
+}
+
+func (c *Controller) shouldAppendTerminalSummarizer(plan *planner.TaskPlan, turn TurnContext) bool {
 	if !c.isSummarizerEnabled() || strings.EqualFold(turn.TargetAgent, "summarizer") {
-		return
+		return false
 	}
-	if plan == nil || len(plan.SubTasks) == 0 {
-		return
+	// Single-subtask plans already produce a direct worker response; summarizing them
+	// adds an extra LLM round-trip and prints duplicate output to the client.
+	if plan == nil || len(plan.SubTasks) <= 1 {
+		return false
 	}
-	// Check if the plan already ends with a summarizer subtask
 	lastTask := plan.SubTasks[len(plan.SubTasks)-1]
-	if strings.EqualFold(lastTask.GetWorker(), "summarizer") {
+	return !strings.EqualFold(lastTask.GetWorker(), "summarizer")
+}
+
+// appendTerminalSummarizerIfEnabled attaches a terminal summarizer subtask to multi-step DAGs
+// to synthesize overall results across multiple subtasks upon completion.
+func (c *Controller) appendTerminalSummarizerIfEnabled(plan *planner.TaskPlan, turn TurnContext) {
+	if !c.shouldAppendTerminalSummarizer(plan, turn) {
 		return
 	}
 
