@@ -309,14 +309,29 @@ class ManagerAgent:
                 text=True,
                 timeout=2,
             )
-            if res.returncode != 0 or not res.stdout.strip():
-                return ""
-            lines = [f"- `{line.split('\t')[0]}`" for line in res.stdout.strip().splitlines() if line.strip()]
-            if lines:
-                return "Active Terminal Sessions on Host:\n" + "\n".join(lines) + "\n(Note: Prefer routing tasks to existing sessions where appropriate)"
+            if res.returncode == 0 and res.stdout.strip():
+                lines = []
+                for raw in res.stdout.strip().splitlines():
+                    if not raw.strip():
+                        continue
+                    parts = raw.split("\t")
+                    name = parts[0].strip()
+                    attached = len(parts) > 1 and parts[1].strip() == "1"
+                    status = "attached" if attached else "detached"
+                    lines.append(f"- `{name}` ({status})")
+                if lines:
+                    return (
+                        "Active Terminal Sessions on Host (Authoritative):\n"
+                        + "\n".join(lines)
+                        + "\n(Policy: Prefer routing terminal tasks to an existing available session unless the user explicitly requests a new session. "
+                        "Only the sessions listed above are currently running; ignore any other session names from prior conversation turns.)"
+                    )
         except Exception:
             pass
-        return ""
+        return (
+            "Active Terminal Sessions on Host (Authoritative): None (0 active tmux sessions).\n"
+            "(Policy: Any sessions mentioned in prior conversation history are closed; do not assume they are still running.)"
+        )
 
     async def plan(
         self,

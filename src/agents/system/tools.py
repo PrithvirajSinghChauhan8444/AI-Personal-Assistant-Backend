@@ -96,9 +96,9 @@ SYSTEM_TOOLS: List[ToolDefinition] = [
     ToolDefinition(
         name="tmux__create-session",
         category="mcp",
-        description="Create a new tmux session.",
+        description="Create a new tmux session managed by the agent.",
         risk="LOW",
-        prompt_usage_tip="Use to spawn a new isolated persistent terminal session.",
+        prompt_usage_tip="Use only when no suitable live session exists or the user explicitly requests a new session. In headful mode (default), attach a visible GUI terminal to the created tmux session.",
         parameters={
             "type": "object",
             "properties": {

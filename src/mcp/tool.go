@@ -67,7 +67,27 @@ func (t *MCPTool) Execute(ctx context.Context, argsJSON string) (*tools.ToolResu
 		}
 	}
 
-	return t.server.CallTool(ctx, t.originalName, args)
+	if t.serverName == "tmux" && t.originalName == "execute-command" {
+		prepareTmuxExecuteArgs(args)
+	}
+
+	res, err := t.server.CallTool(ctx, t.originalName, args)
+	if err == nil && res != nil && !res.IsError && t.serverName == "tmux" {
+		var note string
+		if t.originalName == "create-session" {
+			note = ensureTmuxHeadful(args)
+		} else if t.originalName == "execute-command" {
+			note = ensureTmuxHeadfulForExecute(args)
+		}
+		if note != "" {
+			if res.Stdout != "" {
+				res.Stdout += "\n" + note
+			} else {
+				res.Stdout = note
+			}
+		}
+	}
+	return res, err
 }
 
 func classifyRisk(name, description string) tools.RiskLevel {

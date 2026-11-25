@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"assistant/src/bridge/supervisor"
@@ -73,7 +74,7 @@ func DefaultConfig() Config {
 		AllowedAccessRoots: []string{"workspace"},
 		Timezone:           "UTC",
 		LogLevel:           "INFO",
-		MaxTurnIterations:  10,
+		MaxTurnIterations:  0,
 		ConfigDir:          "config",
 		EnableMailWatcher:  true,
 		Models: ModelsConfig{
@@ -143,6 +144,8 @@ func BuildStack(ctx context.Context, cfg Config) (*Stack, func(), error) {
 	var bridgeSup *supervisor.Supervisor
 	var toolRegistry *tools.ToolRegistry
 	var mcpHub *mcp.Hub
+	var mcpMu sync.Mutex
+	mcpDone := make(chan struct{})
 
 	if !cfg.Standalone {
 		spillThreshold := cfg.ArtifactSpilloverThreshold
@@ -157,17 +160,26 @@ func BuildStack(ctx context.Context, cfg Config) (*Stack, func(), error) {
 			_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to register some native tools: %v\n", err)
 		}
 
-		var mcpErr error
-		mcpHub, mcpErr = dispatcher.RegisterMCPTools(ctx, toolRegistry, cfg.ConfigDir)
-		if mcpErr != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to initialize MCP hub tools: %v\n", mcpErr)
-		}
-
 		// Load user-defined tool toggles from config/tools.json if present
 		toolsConfigPath := filepath.Join(cfg.ConfigDir, "tools.json")
 		if err := toolRegistry.LoadConfigFile(toolsConfigPath); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to load %s: %v\n", toolsConfigPath, err)
 		}
+
+		// Initialize MCP Hub asynchronously so external MCP servers (npx/python) do not block CLI/TUI boot.
+		go func() {
+			defer close(mcpDone)
+			hub, mcpErr := dispatcher.RegisterMCPTools(ctx, toolRegistry, cfg.ConfigDir)
+			if mcpErr != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to initialize MCP hub tools: %v\n", mcpErr)
+			}
+			if hub != nil {
+				mcpMu.Lock()
+				mcpHub = hub
+				mcpMu.Unlock()
+				_ = toolRegistry.LoadConfigFile(toolsConfigPath)
+			}
+		}()
 
 		bridgeCfg := supervisor.Config{
 			ProcessConfig: supervisor.ProcessConfig{
@@ -187,6 +199,7 @@ func BuildStack(ctx context.Context, cfg Config) (*Stack, func(), error) {
 
 		turnExecutor = orchestrator.NewBridgeTurnExecutor(bridgeSup)
 	} else {
+		close(mcpDone)
 		turnExecutor = orchestrator.NewStandaloneExecutor()
 	}
 
@@ -231,6 +244,10 @@ func BuildStack(ctx context.Context, cfg Config) (*Stack, func(), error) {
 		}
 	}
 
+	mcpMu.Lock()
+	hubSnapshot := mcpHub
+	mcpMu.Unlock()
+
 	stack := &Stack{
 		Config:       cfg,
 		Store:        store,
@@ -241,7 +258,7 @@ func BuildStack(ctx context.Context, cfg Config) (*Stack, func(), error) {
 		Orchestrator: orch,
 		Gateway:      gw,
 		MailWatcher:  mailWatcher,
-		MCPHub:       mcpHub,
+		MCPHub:       hubSnapshot,
 	}
 
 	cleanup := func() {
@@ -257,8 +274,15 @@ func BuildStack(ctx context.Context, cfg Config) (*Stack, func(), error) {
 			if bridgeSup != nil {
 				_ = bridgeSup.Stop()
 			}
-			if mcpHub != nil {
-				mcpHub.Close()
+			select {
+			case <-mcpDone:
+			case <-time.After(500 * time.Millisecond):
+			}
+			mcpMu.Lock()
+			hub := mcpHub
+			mcpMu.Unlock()
+			if hub != nil {
+				hub.Close()
 			}
 			store.Close()
 		}()

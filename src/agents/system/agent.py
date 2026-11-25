@@ -71,6 +71,30 @@ class SystemAgent:
         )
 
 
+def _get_active_terminal_panes() -> Dict[str, List[str]]:
+    """Discovers live pane IDs and foreground commands grouped by tmux session name."""
+    panes_by_session: Dict[str, List[str]] = {}
+    try:
+        res = subprocess.run(
+            ["tmux", "list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t#{pane_current_command}"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        if res.returncode != 0:
+            return panes_by_session
+        for line in res.stdout.strip().splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 2 and parts[0].strip() and parts[1].strip():
+                sess = parts[0].strip()
+                pane_id = parts[1].strip()
+                proc = parts[2].strip() if len(parts) > 2 and parts[2].strip() else "shell"
+                panes_by_session.setdefault(sess, []).append(f"{pane_id} ({proc})")
+    except Exception:
+        pass
+    return panes_by_session
+
+
 def _get_active_terminal_sessions() -> List[Dict[str, Any]]:
     """Discovers active persistent terminal sessions directly from tmux."""
     try:
@@ -83,63 +107,103 @@ def _get_active_terminal_sessions() -> List[Dict[str, Any]]:
         if res.returncode != 0:
             return []
 
+        panes_by_session = _get_active_terminal_panes()
         sessions = []
         for line in res.stdout.strip().splitlines():
             parts = line.split("\t")
             if parts and parts[0].strip():
+                name = parts[0].strip()
                 sessions.append({
-                    "name": parts[0].strip(),
+                    "name": name,
                     "attached": len(parts) > 1 and parts[1].strip() == "1",
                     "windows": int(parts[2].strip()) if len(parts) > 2 and parts[2].strip().isdigit() else 1,
+                    "panes": panes_by_session.get(name, []),
                 })
         return sessions
     except Exception:
         return []
 
 
-def _extract_recent_terminal_context(history: Optional[List[Dict[str, Any]]]) -> List[str]:
-    """Extracts terminal-related context and session mentions from recent conversation turns."""
-    if not history:
-        return []
-
-    extracted: List[str] = []
-    for msg in history[-6:]:
-        role = msg.get("role", "unknown")
-        content = str(msg.get("content", "")).strip()
-        if not content:
-            continue
-
-        lower = content.lower()
-        if any(keyword in lower for keyword in ["session", "terminal", "ssh", "tmux"]):
-            summary = content if len(content) <= 180 else content[:177] + "..."
-            extracted.append(f"[{role}]: {summary}")
-    return extracted
+def _get_tmux_config() -> Dict[str, bool]:
+    """Reads tmux mode settings from config/system.json with safe headful defaults."""
+    try:
+        from src.agents.factory import load_system_config
+        cfg = load_system_config()
+        tmux_cfg = cfg.get("tmux", {}) if isinstance(cfg, dict) else {}
+        if isinstance(tmux_cfg, dict):
+            return {
+                "headless": bool(tmux_cfg.get("headless", False)),
+                "managed_by_agent": bool(tmux_cfg.get("managed_by_agent", True)),
+            }
+    except Exception:
+        pass
+    return {"headless": False, "managed_by_agent": True}
 
 
-def _build_request_context(history: Optional[List[Dict[str, Any]]]) -> str:
-    """Builds dynamic, request-specific context on active terminal sessions and turn history."""
+def _build_tmux_mode_policy() -> str:
+    """Formats the configured tmux headless and agent-ownership policy."""
+    tmux_cfg = _get_tmux_config()
+    if tmux_cfg["headless"]:
+        mode_line = (
+            "- **Headless Tmux Mode (`tmux.headless: true`)**: Always open and create tmux sessions in "
+            "headless/detached mode via `tmux__create-session` (never spawn a visible GUI terminal window "
+            "like `kitty`/`alacritty`/`foot` or run `tmux attach` unless the user explicitly asks to open a visible window)."
+        )
+    else:
+        mode_line = (
+            "- **Headful Tmux Mode (`tmux.headless: false`)**: ALWAYS use tmux for session management "
+            "(never open a bare GUI terminal without tmux). When creating or using a tmux session, always open/attach "
+            "it in a visible GUI terminal window (e.g. `<terminal> -e tmux attach -t <session_name>`) unless it is already attached, "
+            "and continue managing/executing commands via `tmux__execute-command` and `tmux__capture-pane`."
+        )
+
+    owner_line = (
+        "- **Agent-Managed Sessions (`tmux.managed_by_agent: true`)**: The agent creates, inspects, and runs commands "
+        "in tmux sessions directly via `tmux-mcp` tools (`tmux__create-session`, `tmux__execute-command`, `tmux__capture-pane`)."
+        if tmux_cfg["managed_by_agent"]
+        else "- **Agent-Managed Sessions (`tmux.managed_by_agent: false`)**: Prefer user-created sessions; only create a session if explicitly requested."
+    )
+    return f"{mode_line}\n{owner_line}"
+
+
+def _build_request_context(history: Optional[List[Dict[str, Any]]] = None) -> str:
+    """Builds dynamic, authoritative context on live tmux sessions for the current turn.
+
+    Intentionally avoids re-injecting past terminal/session mentions from conversation
+    history so closed sessions from earlier turns are never mistaken for running ones.
+    """
     sessions = _get_active_terminal_sessions()
-    recent_turns = _extract_recent_terminal_context(history)
+    mode_policy = _build_tmux_mode_policy()
 
-    parts: List[str] = []
     if sessions:
-        session_lines = [
-            f"- `{s['name']}` ({'attached to visible desktop window' if s['attached'] else 'background session'})"
-            for s in sessions
-        ]
-        parts.append(
-            "### Live Active Terminal Sessions on Host:\n"
+        session_lines = []
+        for s in sessions:
+            status = "attached to visible desktop window" if s["attached"] else "detached background session"
+            win_str = f"{s['windows']} window{'s' if s['windows'] != 1 else ''}"
+            panes = s.get("panes") or []
+            pane_str = f", panes: {', '.join(panes)}" if panes else ""
+            session_lines.append(f"- `{s['name']}` ({status}, {win_str}{pane_str})")
+        return (
+            "### Live Active Terminal Sessions on Host (Authoritative):\n"
             + "\n".join(session_lines)
-            + "\n\n**CRITICAL SESSION REUSE RULE**: Active terminal sessions are already open on the host. "
-            "If this request continues previous work, relates to an established remote connection, or requires terminal interaction, "
-            "you MUST PREFER using an existing session via tmux-mcp tools (`tmux__execute-command`, `tmux__capture-pane`) "
-            "instead of spawning duplicate connections or new subprocesses via `sys_exec`."
+            + "\n\n**SESSION SELECTION & REUSE POLICY**:\n"
+            "1. **Prefer Available Sessions**: Reuse an existing live session listed above by default. "
+            "Do NOT call `tmux__create-session` unless the user explicitly asks for a new/separate session, "
+            "or all existing sessions are busy with incompatible foreground processes.\n"
+            "2. **Selection Order**: (a) Match the session name if the user specified one; "
+            "(b) otherwise prefer an `attached` session over a `detached` one, or the single available session; "
+            "(c) inspect `tmux__list-windows` / `tmux__list-panes` / `tmux__capture-pane` to verify an idle pane before running commands.\n"
+            "3. **No Stale Assumptions**: Only the sessions listed above are currently running. "
+            "Any other session names mentioned in earlier conversation turns are closed/stale—do not target them.\n"
+            "4. **No Duplicate Connections**: Never spawn a duplicate interactive/SSH connection via `sys_exec` when an appropriate tmux session is open; use `tmux__execute-command` and `tmux__capture-pane`.\n"
+            + mode_policy
         )
 
-    if recent_turns:
-        parts.append(
-            "### Recent Terminal / Interactive Turns Context:\n"
-            + "\n".join(recent_turns)
-        )
-
-    return "\n\n".join(parts)
+    return (
+        "### Live Active Terminal Sessions on Host (Authoritative):\n"
+        "None (0 active tmux sessions).\n\n"
+        "**NO PREVIOUS SESSIONS RUNNING**: Any terminal, SSH, or tmux sessions mentioned in earlier "
+        "conversation turns are NO LONGER RUNNING. Do NOT assume a previous session is still active; "
+        "use `tmux__create-session` if a persistent terminal session is needed.\n"
+        + mode_policy
+    )

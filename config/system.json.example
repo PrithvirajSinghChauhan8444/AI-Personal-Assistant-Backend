@@ -15,6 +15,10 @@
   "max_turn_iterations": 0,
   "artifact_spillover_threshold_bytes": 102400,
   "enable_mail_watcher": true,
+  "tmux": {
+    "headless": false,
+    "managed_by_agent": true
+  },
   "models": {
     "provider": "google",
     "default_model": "google:gemini-3.5-flash-lite",
