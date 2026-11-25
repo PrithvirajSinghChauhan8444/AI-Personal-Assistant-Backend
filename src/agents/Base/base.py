@@ -46,7 +46,7 @@ class BaseAgent:
         manifest_path: Optional[Union[str, Path]] = None,
         manifest: Optional[AgentManifest] = None,
         memory_engine: Optional[MemoryEngineProtocol] = None,
-        max_iterations: int = 10,
+        max_iterations: int = 0,
         metadata: Optional[Dict[str, Any]] = None,
         local_handlers: Optional[Dict[str, Any]] = None,
         tool_dispatcher: Optional[ToolDispatcher] = None,
@@ -64,7 +64,7 @@ class BaseAgent:
         self._pipe_emitter = pipe_emitter
         self._pipe_reader = pipe_reader
         self._mcp_client = mcp_client
-        self._max_iterations = max(1, max_iterations)
+        self._max_iterations = max(0, max_iterations)
         self._metadata = dict(metadata or {})
         self.tool_dispatcher = tool_dispatcher
 
@@ -216,15 +216,31 @@ class BaseAgent:
         metadata: Optional[Dict[str, Any]] = None,
     ) -> AgentContext:
         local_handlers = getattr(self, "local_handlers", {})
+        base_prompt = self.get_system_prompt()
+        try:
+            from src.agents.environment import build_runtime_environment_context
+            model_name = (
+                getattr(self._model_client, "model_name", None)
+                or getattr(self._model_client, "model_id", None)
+            )
+            env_ctx = build_runtime_environment_context(
+                agent_name=self.agent_name,
+                model_name=model_name,
+                session_id=session_id,
+            )
+            effective_prompt = f"{base_prompt}\n\n{env_ctx}" if env_ctx else base_prompt
+        except Exception:
+            effective_prompt = base_prompt
+
         return ContextBuilder.build(
             session_id=session_id,
             turn_id=turn_id,
             prompt=prompt,
             agent_type=self.agent_type,
-            system_prompt=self.get_system_prompt(),
+            system_prompt=effective_prompt,
             tools=self.get_tools(),
             history=history,
-            max_iterations=max_iterations or self._max_iterations,
+            max_iterations=max_iterations if max_iterations is not None else self._max_iterations,
             base_metadata=self._metadata,
             override_metadata=metadata,
             local_handlers=local_handlers,

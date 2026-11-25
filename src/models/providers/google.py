@@ -1,7 +1,9 @@
 """Google Gemini LLM provider using modern google-genai SDK with streaming and thoughts."""
 
+import asyncio
 import json
 import os
+import sys
 from typing import Any, AsyncIterator, Dict, List, Optional
 from uuid import uuid4
 
@@ -63,10 +65,7 @@ class GoogleClient(BaseLLMClient):
         formatted_contents = self._format_messages(types, messages)
         config = self._build_config(types, system_prompt, tools)
 
-        models_to_try = [self.model_name]
-        for fb in self.fallback_models:
-            if fb != self.model_name and fb not in models_to_try:
-                models_to_try.append(fb)
+        models_to_try = self._candidate_models()
 
         for attempt_idx, candidate_model in enumerate(models_to_try):
             streamed_any_chunks = False
@@ -126,24 +125,8 @@ class GoogleClient(BaseLLMClient):
                 return
 
             except Exception as exc:
-                err_msg = str(exc).lower()
-                is_recoverable = (
-                    "429" in err_msg
-                    or "quota" in err_msg
-                    or "resource_exhausted" in err_msg
-                    or "503" in err_msg
-                    or "unavailable" in err_msg
-                    or "high demand" in err_msg
-                    or "500" in err_msg
-                    or "internal" in err_msg
-                    or "502" in err_msg
-                    or "504" in err_msg
-                    or "bad gateway" in err_msg
-                    or "gateway timeout" in err_msg
-                )
-                if is_recoverable and attempt_idx + 1 < len(models_to_try):
+                if self._is_recoverable_error(exc) and not streamed_any_chunks and attempt_idx + 1 < len(models_to_try):
                     next_model = models_to_try[attempt_idx + 1]
-                    import sys
                     sys.stderr.write(
                         f"[GoogleClient] Model '{candidate_model}' returned transient error ({exc}). "
                         f"Auto-falling back to '{next_model}'...\n"
@@ -152,6 +135,76 @@ class GoogleClient(BaseLLMClient):
                     continue
 
                 self._handle_exception(exc)
+
+    async def generate(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
+        """Generates a complete response, safely discarding partial output on mid-stream fallback."""
+        from google.genai import types
+
+        messages = [{"role": "user", "content": user_prompt}]
+        formatted_contents = self._format_messages(types, messages)
+        config = self._build_config(types, system_prompt, tools)
+        models_to_try = self._candidate_models()
+
+        for attempt_idx, candidate_model in enumerate(models_to_try):
+            text_parts: List[str] = []
+            try:
+                response_stream = await self._client.aio.models.generate_content_stream(
+                    model=candidate_model,
+                    contents=formatted_contents,
+                    config=config,
+                )
+                async for chunk in response_stream:
+                    for candidate in getattr(chunk, "candidates", []) or []:
+                        content = getattr(candidate, "content", None)
+                        if not content or not getattr(content, "parts", None):
+                            continue
+                        for part in content.parts:
+                            if not getattr(part, "thought", False) and getattr(part, "text", None):
+                                text_parts.append(part.text)
+                return "".join(text_parts)
+            except Exception as exc:
+                if self._is_recoverable_error(exc) and attempt_idx + 1 < len(models_to_try):
+                    next_model = models_to_try[attempt_idx + 1]
+                    sys.stderr.write(
+                        f"[GoogleClient] Model '{candidate_model}' failed during generation ({exc}). "
+                        f"Discarding partial output and falling back to '{next_model}'...\n"
+                    )
+                    await asyncio.sleep(0.5)
+                    continue
+                self._handle_exception(exc)
+        return ""
+
+    def _candidate_models(self) -> List[str]:
+        """Returns the ordered list of primary and fallback model names."""
+        models_to_try = [self.model_name]
+        for fb in self.fallback_models:
+            if fb != self.model_name and fb not in models_to_try:
+                models_to_try.append(fb)
+        return models_to_try
+
+    @staticmethod
+    def _is_recoverable_error(exc: Exception) -> bool:
+        """Returns True if the exception represents a transient quota or server error."""
+        err_msg = str(exc).lower()
+        return (
+            "429" in err_msg
+            or "quota" in err_msg
+            or "resource_exhausted" in err_msg
+            or "503" in err_msg
+            or "unavailable" in err_msg
+            or "high demand" in err_msg
+            or "500" in err_msg
+            or "internal" in err_msg
+            or "502" in err_msg
+            or "504" in err_msg
+            or "bad gateway" in err_msg
+            or "gateway timeout" in err_msg
+        )
 
     def _format_messages(self, types_module: Any, messages: List[Dict[str, Any]]) -> List[Any]:
         """Converts generic chat history into Gemini contents format with function call & response support."""
@@ -191,22 +244,30 @@ class GoogleClient(BaseLLMClient):
                 if tc.get("id"):
                     call_name_map[tc["id"]] = fn_name
 
-                thought_sig = tc.get("thought_signature")
-                if isinstance(thought_sig, str):
-                    thought_sig = thought_sig.encode("utf-8")
-                elif not thought_sig:
-                    thought_sig = b"\x00"
-
-                parts.append(types_module.Part(
-                    function_call=types_module.FunctionCall(name=fn_name, args=args),
-                    thought_signature=thought_sig,
-                ))
+                parts.append(self._build_function_call_part(types_module, fn_name, args, tc.get("thought_signature")))
 
             if parts:
                 mapped_role = "model" if role in ("assistant", "model") else "user"
                 contents.append(types_module.Content(role=mapped_role, parts=parts))
 
         return contents
+
+    @staticmethod
+    def _build_function_call_part(
+        types_module: Any,
+        fn_name: str,
+        args: Any,
+        raw_signature: Any,
+    ) -> Any:
+        """Builds a Gemini FunctionCall Part, preserving thought_signature only when present."""
+        part_kwargs: Dict[str, Any] = {
+            "function_call": types_module.FunctionCall(name=fn_name, args=args),
+        }
+        if isinstance(raw_signature, str) and raw_signature:
+            part_kwargs["thought_signature"] = raw_signature.encode("utf-8")
+        elif isinstance(raw_signature, (bytes, bytearray)) and raw_signature:
+            part_kwargs["thought_signature"] = bytes(raw_signature)
+        return types_module.Part(**part_kwargs)
 
     def _build_config(self, types_module: Any, system_prompt: str, tools: Optional[List[Dict[str, Any]]]) -> Any:
         """Constructs GenerateContentConfig with temperature and optional system instruction."""

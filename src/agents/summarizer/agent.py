@@ -34,7 +34,7 @@ class SummarizerAgent:
         pipe_emitter: Optional[PipeEmitterProtocol] = None,
         pipe_reader: Optional[PipeReaderProtocol] = None,
         memory_engine: Optional[MemoryEngineProtocol] = None,
-        max_iterations: int = 5,
+        max_iterations: int = 0,
     ) -> AgentTurnResult:
         """Executes a cognitive turn to synthesize task outputs into a human-readable final message."""
         context = AgentContext(

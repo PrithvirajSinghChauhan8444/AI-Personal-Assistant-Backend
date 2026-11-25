@@ -90,7 +90,7 @@ class AgentContext:
     system_prompt: str
     conversation_history: List[Dict[str, Any]] = field(default_factory=list)
     available_tools: List[ToolDefinition] = field(default_factory=list)
-    max_iterations: int = 10
+    max_iterations: int = 0
     metadata: Dict[str, Any] = field(default_factory=dict)
     local_handlers: Dict[str, Any] = field(default_factory=dict)
 

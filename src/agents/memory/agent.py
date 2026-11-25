@@ -54,7 +54,7 @@ class MemoryAgent:
         pipe_emitter: Optional[PipeEmitterProtocol] = None,
         pipe_reader: Optional[PipeReaderProtocol] = None,
         memory_engine: Optional[MemoryEngineProtocol] = None,
-        max_iterations: int = 10,
+        max_iterations: int = 0,
     ) -> AgentTurnResult:
         """Runs an autonomous execution turn for the memory worker."""
         active_memory = memory_engine or self.memory_engine
@@ -89,7 +89,7 @@ class MemoryAgent:
         prompt: str,
         history: Optional[List[Dict[str, Any]]] = None,
         verbose: bool = True,
-        max_iterations: int = 10,
+        max_iterations: int = 0,
     ) -> AgentTurnResult:
         """Executes a standalone turn directly in terminal without Go or external bridge."""
         from src.agents.memory.__main__ import StandaloneConsoleEmitter

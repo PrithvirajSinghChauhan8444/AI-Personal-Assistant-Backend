@@ -34,7 +34,7 @@ class BrowserAgent:
         pipe_emitter: Optional[PipeEmitterProtocol] = None,
         pipe_reader: Optional[PipeReaderProtocol] = None,
         memory_engine: Optional[MemoryEngineProtocol] = None,
-        max_iterations: int = 10,
+        max_iterations: int = 0,
     ) -> AgentTurnResult:
         """Runs an autonomous execution turn for the browser worker."""
         ctx = AgentContext(

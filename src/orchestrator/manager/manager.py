@@ -334,6 +334,18 @@ class ManagerAgent:
 
         context_parts = []
 
+        # Dynamically inject Agent Self-Identity & Host Environment on every turn
+        try:
+            from src.agents.environment import build_runtime_environment_context
+            env_ctx = build_runtime_environment_context(
+                agent_name="ManagerAgent",
+                model_name=self.model_id,
+            )
+            if env_ctx:
+                context_parts.append(env_ctx)
+        except Exception:
+            pass
+
         # Dynamically inject User Core Profile & Requirements on every turn
         core_profile = self._load_core_profile()
         if core_profile:

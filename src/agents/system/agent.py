@@ -12,6 +12,7 @@ from src.agents.contracts import (
     PipeReaderProtocol,
 )
 from src.agents.engine.react_engine import run_worker_agent
+from src.agents.environment import build_runtime_environment_context
 from src.agents.system.prompts import get_system_prompt
 from src.agents.system.tools import SYSTEM_TOOLS
 from src.models.base import BaseLLMClient
@@ -35,11 +36,20 @@ class SystemAgent:
         pipe_emitter: Optional[PipeEmitterProtocol] = None,
         pipe_reader: Optional[PipeReaderProtocol] = None,
         memory_engine: Optional[MemoryEngineProtocol] = None,
-        max_iterations: int = 10,
+        max_iterations: int = 0,
     ) -> AgentTurnResult:
         """Runs an autonomous execution turn for the system worker with request-specific session context."""
+        model_name = (
+            getattr(self.model_client, "model_name", None)
+            or getattr(self.model_client, "model_id", None)
+        )
+        env_context = build_runtime_environment_context(
+            agent_name="SystemAgent",
+            model_name=model_name,
+            session_id=session_id,
+        )
         request_context = _build_request_context(history)
-        effective_prompt = f"{self.system_prompt}\n\n{request_context}" if request_context else self.system_prompt
+        effective_prompt = f"{self.system_prompt}\n\n{env_context}\n\n{request_context}"
 
         ctx = AgentContext(
             session_id=session_id,

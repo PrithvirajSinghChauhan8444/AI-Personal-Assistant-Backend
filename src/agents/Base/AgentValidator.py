@@ -26,8 +26,8 @@ class AgentValidator:
         """Validates execution runtime invariants."""
         if not model_client:
             raise ValueError("Model client is missing or unconfigured")
-        if max_iterations < 1:
-            raise ValueError("max_iterations must be at least 1")
+        if max_iterations < 0:
+            raise ValueError("max_iterations must be at least 0 (0 = unlimited)")
 
     @classmethod
     def validate_agent(cls, agent: Any) -> None:

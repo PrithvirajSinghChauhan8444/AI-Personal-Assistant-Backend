@@ -28,7 +28,7 @@ class ContextBuilder:
         system_prompt: str,
         tools: List[ToolDefinition],
         history: Optional[List[Dict[str, Any]]] = None,
-        max_iterations: int = 10,
+        max_iterations: int = 0,
         base_metadata: Optional[Dict[str, Any]] = None,
         override_metadata: Optional[Dict[str, Any]] = None,
         local_handlers: Optional[Dict[str, Any]] = None,

@@ -120,8 +120,7 @@ class ReActEngine:
             "tokens_streamed": 0,
         }
 
-        messages = [dict(m) for m in ctx.conversation_history]
-        messages.append({"role": "user", "content": ctx.user_prompt})
+        messages = _build_initial_messages(ctx.conversation_history, ctx.user_prompt)
 
         tool_schemas = [t.to_dict() for t in ctx.available_tools] if ctx.available_tools else None
         iterations = 0
@@ -129,7 +128,7 @@ class ReActEngine:
         latest_text = ""
 
         try:
-            while iterations < ctx.max_iterations:
+            while ctx.max_iterations <= 0 or iterations < ctx.max_iterations:
                 iterations += 1
                 if worker_id in _active_workers:
                     _active_workers[worker_id]["current_iteration"] = iterations
@@ -181,9 +180,14 @@ class ReActEngine:
                     except Exception:
                         pass
 
+            incomplete_notice = (
+                f"[INCOMPLETE: max_iterations_reached ({iterations}/{ctx.max_iterations})] "
+                "The agent hit the iteration limit before finishing the task."
+            )
+            final_msg = f"{incomplete_notice}\n\n{latest_text}" if latest_text.strip() else incomplete_notice
             return AgentTurnResult(
                 status="max_iterations_reached",
-                final_response=latest_text,
+                final_response=final_msg,
                 iterations_used=iterations,
                 tool_calls_executed=total_tool_calls,
             )
@@ -206,6 +210,26 @@ class ReActEngine:
             if worker_id in _active_workers:
                 _active_workers[worker_id]["is_running"] = False
 
+    @staticmethod
+    def _is_transient_stream_error(exc: Exception) -> bool:
+        """Returns True if an exception represents a retryable upstream transient error."""
+        err_msg = str(exc).lower()
+        transient_markers = (
+            "503",
+            "unavailable",
+            "high demand",
+            "429",
+            "quota",
+            "resource_exhausted",
+            "500",
+            "internal",
+            "502",
+            "504",
+            "bad gateway",
+            "gateway timeout",
+        )
+        return any(marker in err_msg for marker in transient_markers)
+
     async def _stream_model_turn(
         self, ctx: AgentContext, messages: List[Dict[str, Any]], tools: Optional[List[Dict[str, Any]]]
     ) -> tuple[str, List[ToolCallChunk]]:
@@ -217,6 +241,7 @@ class ReActEngine:
         for attempt in range(3):
             text_parts.clear()
             tool_chunks.clear()
+            has_streamed_output = False
             try:
                 stream = self.model_client.stream_chat(
                     system_prompt=ctx.system_prompt,
@@ -226,6 +251,7 @@ class ReActEngine:
 
                 async for chunk in stream:
                     if chunk.thought:
+                        has_streamed_output = True
                         if self.pipe_emitter:
                             await self.pipe_emitter.emit_thought(ctx.turn_id, agent_name, chunk.thought)
                         for obs in self._get_observers():
@@ -235,6 +261,7 @@ class ReActEngine:
                                 pass
 
                     if chunk.text_delta:
+                        has_streamed_output = True
                         text_parts.append(chunk.text_delta)
                         if worker_id in _active_workers:
                             _active_workers[worker_id]["tokens_streamed"] += max(1, len(chunk.text_delta) // 4)
@@ -242,26 +269,13 @@ class ReActEngine:
                             await self.pipe_emitter.emit_token(ctx.turn_id, agent_name, chunk.text_delta)
 
                     if chunk.tool_calls:
+                        has_streamed_output = True
                         tool_chunks.extend(chunk.tool_calls)
 
                 return "".join(text_parts), tool_chunks
             except Exception as exc:
-                err_msg = str(exc).lower()
-                is_transient = (
-                    "503" in err_msg
-                    or "unavailable" in err_msg
-                    or "high demand" in err_msg
-                    or "429" in err_msg
-                    or "quota" in err_msg
-                    or "resource_exhausted" in err_msg
-                    or "500" in err_msg
-                    or "internal" in err_msg
-                    or "502" in err_msg
-                    or "504" in err_msg
-                    or "bad gateway" in err_msg
-                    or "gateway timeout" in err_msg
-                )
-                if is_transient and attempt < 2:
+                # Never retry once chunks have been emitted, or partial tokens will be duplicated.
+                if not has_streamed_output and self._is_transient_stream_error(exc) and attempt < 2:
                     await asyncio.sleep(1.0 * (attempt + 1))
                     continue
                 raise
@@ -382,6 +396,41 @@ class ReActEngine:
         self, ctx: AgentContext, remote_intents: List[ToolCallIntent]
     ) -> List[ToolCallResult]:
         return await self.tool_dispatcher.execute_intents(remote_intents, ctx)
+
+
+def _build_initial_messages(
+    history: List[Dict[str, Any]], user_prompt: str, max_turns: int = 6
+) -> List[Dict[str, Any]]:
+    """Packages prior conversation history as read-only reference instead of raw assistant turns.
+
+    Prevents smaller worker models from anchor-copying an earlier assistant reply
+    (e.g., repeating a previous turn's output) instead of executing the current subtask.
+    """
+    if not history:
+        return [{"role": "user", "content": user_prompt}]
+
+    recent = history[-max_turns:]
+    ref_lines: List[str] = []
+    for msg in recent:
+        role = str(msg.get("role", "unknown")).strip()
+        content = str(msg.get("content", "")).strip()
+        if not content:
+            continue
+        if len(content) > 600:
+            content = content[:597] + "..."
+        ref_lines.append(f"- [{role}]: {content}")
+
+    if not ref_lines:
+        return [{"role": "user", "content": user_prompt}]
+
+    packaged_prompt = (
+        "[Prior Conversation Reference — READ ONLY. Do NOT repeat, mimic, or re-answer "
+        "previous turns. Execute ONLY the Current Subtask below.]\n"
+        + "\n".join(ref_lines)
+        + "\n\n[Current Subtask — Complete this end-to-end before replying]\n"
+        + user_prompt
+    )
+    return [{"role": "user", "content": packaged_prompt}]
 
 
 async def run_worker_agent(
