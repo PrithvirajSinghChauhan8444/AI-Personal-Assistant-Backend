@@ -45,3 +45,29 @@ type Tool interface {
 	Metadata() ToolMetadata
 	Execute(ctx context.Context, argsJSON string) (*ToolResult, error)
 }
+
+type executionContextKey struct{}
+
+// ExecutionContext carries session and turn metadata into native tool implementations.
+type ExecutionContext struct {
+	SessionID string
+	TurnID    string
+	CallID    string
+}
+
+// WithExecutionContext attaches ExecutionContext metadata to ctx.
+func WithExecutionContext(ctx context.Context, execCtx ExecutionContext) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, executionContextKey{}, execCtx)
+}
+
+// ExecutionContextFrom extracts ExecutionContext metadata from ctx if present.
+func ExecutionContextFrom(ctx context.Context) (ExecutionContext, bool) {
+	if ctx == nil {
+		return ExecutionContext{}, false
+	}
+	execCtx, ok := ctx.Value(executionContextKey{}).(ExecutionContext)
+	return execCtx, ok
+}

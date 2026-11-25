@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"assistant/src/gateway"
+	"assistant/src/tools/fs"
 )
 
 // TelegramAdapter consumes the Modular Observer API and delivers throttled progress updates to Telegram.
@@ -29,6 +30,7 @@ type TelegramAdapter struct {
 	answerBuffer  strings.Builder
 	finalized     bool
 	closed        bool
+	uploadWg      sync.WaitGroup
 }
 
 // NewTelegramAdapter constructs a TelegramAdapter observer for the specified chat.
@@ -95,12 +97,15 @@ func (a *TelegramAdapter) OnEvent(ctx context.Context, ev gateway.OutboundEvent)
 	case gateway.EventToolResult:
 		a.activeTool = ""
 		if ev.ToolResult != nil && strings.EqualFold(ev.ToolResult.ToolName, "fs_share_file") && !ev.ToolResult.IsError {
-			filePath, caption := extractShareFileTarget(ev.ToolResult)
-			if filePath != "" {
-				go func(fp, cap string) {
-					_ = a.client.SendChatAction(context.Background(), a.chatID, "upload_document")
-					_ = a.client.SendDocument(context.Background(), a.chatID, fp, cap)
-				}(filePath, caption)
+			alreadyDispatched, items := ExtractShareFileTargets(ev.ToolResult)
+			if !alreadyDispatched && len(items) > 0 {
+				a.uploadWg.Add(1)
+				go func(batch []fs.ShareFileItem) {
+					defer a.uploadWg.Done()
+					defer fs.CleanupShareItems(batch)
+					handler := NewTelegramSessionShareHandler(a.client, a.chatID)
+					_, _ = handler.ShareFiles(context.Background(), batch)
+				}(items)
 			}
 		}
 		a.requestThrottledEdit(ctx)
@@ -203,6 +208,10 @@ func (a *TelegramAdapter) handleHITLPrompt(ctx context.Context, hitl *gateway.HI
 }
 
 func (a *TelegramAdapter) finalizeTurn(ctx context.Context, metrics *gateway.TurnMetrics) {
+	a.mu.Unlock()
+	a.uploadWg.Wait()
+	a.mu.Lock()
+
 	finalAnswer := a.answerBuffer.String()
 	if strings.TrimSpace(finalAnswer) == "" {
 		finalAnswer = "Turn completed successfully."

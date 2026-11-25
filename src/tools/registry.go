@@ -218,8 +218,13 @@ func (r *ToolRegistry) ExecuteWithContext(ctx context.Context, sessionID, turnID
 		}, nil
 	}
 
+	execCtx := WithExecutionContext(ctx, ExecutionContext{
+		SessionID: sessionID,
+		TurnID:    turnID,
+		CallID:    callID,
+	})
 	startTime := time.Now()
-	res, execErr := tool.Execute(ctx, argsJSON)
+	res, execErr := tool.Execute(execCtx, argsJSON)
 	duration := time.Since(startTime).Milliseconds()
 
 	if res == nil {
