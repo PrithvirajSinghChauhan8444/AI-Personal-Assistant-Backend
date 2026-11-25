@@ -135,17 +135,9 @@ func (d *EventDemuxer) Process(ev gateway.OutboundEvent) {
 func (d *EventDemuxer) finalizeTurn() {
 	respText := strings.TrimSpace(d.state.ActiveResponse.String())
 	if respText != "" {
-		lines := strings.Split(respText, "\n")
-		prefix := "Assistant: "
-		for i, line := range lines {
-			if i == 0 {
-				d.state.ConversationLines = append(d.state.ConversationLines, prefix+line)
-			} else {
-				d.state.ConversationLines = append(d.state.ConversationLines, "           "+line)
-			}
-		}
+		d.state.appendMessageLocked(RoleAssistant, respText)
 	} else if d.state.ErrorMessage != "" {
-		d.state.ConversationLines = append(d.state.ConversationLines, "Error: "+d.state.ErrorMessage)
+		d.state.appendMessageLocked(RoleError, d.state.ErrorMessage)
 	}
 	d.state.ActiveResponse.Reset()
 	d.state.ResponseScroll = 0

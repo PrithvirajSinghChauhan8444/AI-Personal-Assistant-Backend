@@ -360,8 +360,7 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 		return true
 
 	case lower == "/clear":
-		a.state.ConversationLines = nil
-		a.state.ResponseScroll = 0
+		a.state.ClearMessages()
 		a.state.AppendLog("SYS", "Conversation view cleared", false)
 
 	case lower == "/status":
@@ -373,11 +372,11 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 		}
 		stat := fmt.Sprintf("Goroutines: %d | Mem: %.2fMB | Daemons: %d",
 			runtime.NumGoroutine(), float64(mem.Alloc)/(1024*1024), daemonCount)
-		a.state.ConversationLines = append(a.state.ConversationLines, "System Status: "+stat)
+		a.state.AppendMessage(RoleSystem, "**System Status:** "+stat)
 		a.state.AppendLog("STATUS", stat, false)
 
 	case strings.HasPrefix(lower, "/switch"):
-		target := strings.TrimSpace(strings.TrimPrefix(cmd, "/switch"))
+		target := strings.TrimSpace(cmd[len("/switch"):])
 		target = strings.TrimPrefix(target, "@")
 		if target == "" || target == "auto" {
 			target = "manager"
@@ -386,54 +385,63 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 		if a.gw != nil {
 			_ = a.gw.SetActiveAgent(a.sessionID, target)
 		}
-		msg := fmt.Sprintf("Switched active agent targeting to @%s", target)
-		a.state.ConversationLines = append(a.state.ConversationLines, "Agent: "+msg)
+		msg := fmt.Sprintf("Switched active agent targeting to `@%s`", target)
+		a.state.AppendMessage(RoleSystem, "**Agent:** "+msg)
 		a.state.AppendLog("SYS", msg, false)
 
 	case lower == "/daemons":
 		if a.daemonProvider != nil {
 			list := a.daemonProvider.ListDaemons()
-			a.state.ConversationLines = append(a.state.ConversationLines, fmt.Sprintf("Background Daemons (%d registered):", len(list)))
+			var b strings.Builder
+			b.WriteString(fmt.Sprintf("**Background Daemons (%d registered):**\n", len(list)))
 			for _, d := range list {
-				a.state.ConversationLines = append(a.state.ConversationLines, fmt.Sprintf("  • %-16s [%-8s] %s", d.Name, d.State, d.Detail))
+				b.WriteString(fmt.Sprintf("- **%s** `[%s]` — %s\n", d.Name, d.State, d.Detail))
 			}
+			a.state.AppendMessage(RoleSystem, strings.TrimSpace(b.String()))
 		} else {
-			a.state.ConversationLines = append(a.state.ConversationLines, "No daemon provider attached.")
+			a.state.AppendMessage(RoleSystem, "No daemon provider attached.")
 		}
 
 	case lower == "/models":
-		a.state.ConversationLines = append(a.state.ConversationLines, "Active Model: "+a.state.AssignedModel)
+		a.state.AppendMessage(RoleSystem, "**Active Model:** `"+a.state.AssignedModel+"`")
 		a.state.AppendLog("SYS", "Active model assignment: "+a.state.AssignedModel, false)
 
 	case lower == "/help":
-		a.state.ConversationLines = append(a.state.ConversationLines,
-			"Available Commands:",
-			"  /status        Inspect system vitals and memory",
-			"  /switch <name> Direct prompt to agent (e.g. /switch browser)",
-			"  /daemons       Inspect background supervisor daemons",
-			"  /models        Show model assignments",
-			"  /clear         Clear response window",
-			"  /exit          Quit assistant",
-			"Keyboard Shortcuts:",
-			"  Tab: Autocomplete suggestion   Ctrl+L: Toggle Logs pane",
-			"  PgUp/PgDn: Scroll response     Ctrl+C: Cancel / Exit",
-		)
+		helpMD := strings.Join([]string{
+			"### Available Commands",
+			"- `/status` — Inspect system vitals and memory",
+			"- `/switch <name>` — Direct prompt to agent (e.g. `/switch browser`)",
+			"- `/daemons` — Inspect background supervisor daemons",
+			"- `/models` — Show model assignments",
+			"- `/clear` — Clear response window",
+			"- `/exit` — Quit assistant",
+			"",
+			"### Keyboard Shortcuts",
+			"- `Tab`: Autocomplete suggestion",
+			"- `Ctrl+L`: Toggle Logs pane",
+			"- `PgUp` / `PgDn`: Scroll response",
+			"- `Ctrl+C`: Cancel / Exit",
+		}, "\n")
+		a.state.AppendMessage(RoleSystem, helpMD)
 
 	default:
-		a.state.ConversationLines = append(a.state.ConversationLines, "Unknown command: "+cmd+" (Type /help for options)")
+		a.state.AppendMessage(RoleSystem, "Unknown command: `"+cmd+"` (Type `/help` for options)")
 	}
 	return false
 }
 
 func (a *TUIAdapter) submitTurn(ctx context.Context, prompt string) {
 	if a.gw == nil {
-		a.state.ConversationLines = append(a.state.ConversationLines, "User: "+prompt, "Error: Gateway not attached")
+		a.state.AppendMessage(RoleUser, prompt)
+		a.state.AppendMessage(RoleError, "Gateway not attached")
 		return
 	}
 
-	a.state.ConversationLines = append(a.state.ConversationLines, "User: "+prompt)
+	a.state.AppendMessage(RoleUser, prompt)
+	a.state.mu.Lock()
 	a.state.ResponseScroll = 0
 	a.state.IsGenerating = true
+	a.state.mu.Unlock()
 
 	turnCtx, cancel := context.WithCancel(ctx)
 	a.cancelActive = cancel
@@ -450,8 +458,10 @@ func (a *TUIAdapter) submitTurn(ctx context.Context, prompt string) {
 
 	eventCh, _, err := a.gw.SubmitTurn(turnCtx, rawReq)
 	if err != nil {
+		a.state.mu.Lock()
 		a.state.IsGenerating = false
-		a.state.ConversationLines = append(a.state.ConversationLines, "Error: "+err.Error())
+		a.state.mu.Unlock()
+		a.state.AppendMessage(RoleError, err.Error())
 		a.state.AppendLog("ERROR", err.Error(), true)
 		return
 	}

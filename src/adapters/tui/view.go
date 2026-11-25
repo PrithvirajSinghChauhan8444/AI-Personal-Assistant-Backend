@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"strings"
 
+	"assistant/src/adapters/markdown"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 )
 
@@ -124,49 +126,104 @@ func renderFooter(s *UIState) string {
 }
 
 func renderMainPanes(s *UIState, height int) string {
+	innerHeight := height - 2
+	if innerHeight < 1 {
+		innerHeight = 1
+	}
+
 	if !s.ShowLogsPane || s.Width < 100 {
 		respWidth := s.Width - 2
-		lines := prepareResponseLines(s)
-		content := sliceLinesToHeight(lines, height-2, s.ResponseScroll)
-		return stylePaneActive.Width(respWidth).Height(height).Render(content)
+		lines := prepareResponseLines(s, respWidth)
+		content := sliceLinesToHeight(lines, innerHeight, s.ResponseScroll)
+		return stylePaneActive.Width(respWidth).Height(innerHeight).Render(content)
 	}
 
 	respWidth := (s.Width * 62 / 100) - 2
 	logsWidth := s.Width - respWidth - 5
 
-	respLines := prepareResponseLines(s)
-	respContent := sliceLinesToHeight(respLines, height-2, s.ResponseScroll)
+	respLines := prepareResponseLines(s, respWidth)
+	respContent := sliceLinesToHeight(respLines, innerHeight, s.ResponseScroll)
 
 	logsLines := prepareLogLines(s.Logs, logsWidth)
-	logsContent := sliceLinesToHeight(logsLines, height-2, s.LogsScroll)
+	logsContent := sliceLinesToHeight(logsLines, innerHeight, s.LogsScroll)
 
-	left := stylePaneActive.Width(respWidth).Height(height).Render(respContent)
-	right := stylePane.Width(logsWidth).Height(height).Render(logsContent)
+	left := stylePaneActive.Width(respWidth).Height(innerHeight).Render(respContent)
+	right := stylePane.Width(logsWidth).Height(innerHeight).Render(logsContent)
 
 	return lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
 }
 
-func prepareResponseLines(s *UIState) []string {
-	var lines []string
-	for _, l := range s.ConversationLines {
-		if strings.HasPrefix(l, "User: ") {
-			lines = append(lines, styleUserTag.Render("User: ")+l[6:])
-		} else if strings.HasPrefix(l, "Assistant: ") {
-			lines = append(lines, styleAsstTag.Render("Assistant: ")+l[11:])
-		} else {
-			lines = append(lines, l)
-		}
+func prepareResponseLines(s *UIState, width int) []string {
+	if width < 20 {
+		width = 20
 	}
-	active := s.ActiveResponse.String()
-	if active != "" {
-		for i, line := range strings.Split(active, "\n") {
-			if i == 0 && len(lines) > 0 && !strings.Contains(lines[len(lines)-1], "Assistant: ") {
-				lines = append(lines, styleAsstTag.Render("Assistant: ")+line)
-			} else {
-				lines = append(lines, line)
+
+	var lines []string
+	if len(s.Messages) > 0 {
+		for _, msg := range s.Messages {
+			switch msg.Role {
+			case RoleUser:
+				if len(lines) > 0 {
+					lines = append(lines, "")
+				}
+				userLine := styleUserTag.Render("User: ") + msg.Content
+				wrapped := markdown.WrapANSI(userLine, width)
+				lines = append(lines, strings.Split(wrapped, "\n")...)
+
+			case RoleAssistant:
+				if len(lines) > 0 {
+					lines = append(lines, "")
+				}
+				lines = append(lines, styleAsstTag.Render("Assistant:"))
+				rendered := markdown.Render(msg.Content, markdown.Options{Width: width})
+				if rendered != "" {
+					lines = append(lines, strings.Split(rendered, "\n")...)
+				}
+
+			case RoleError:
+				if len(lines) > 0 {
+					lines = append(lines, "")
+				}
+				errLine := styleLogErr.Render("Error: ") + msg.Content
+				wrapped := markdown.WrapANSI(errLine, width)
+				lines = append(lines, strings.Split(wrapped, "\n")...)
+
+			default: // RoleSystem
+				if len(lines) > 0 {
+					lines = append(lines, "")
+				}
+				rendered := markdown.Render(msg.Content, markdown.Options{Width: width})
+				if rendered != "" {
+					lines = append(lines, strings.Split(rendered, "\n")...)
+				}
 			}
 		}
+	} else {
+		for _, l := range s.ConversationLines {
+			var rendered string
+			if strings.HasPrefix(l, "User: ") {
+				rendered = markdown.WrapANSI(styleUserTag.Render("User: ")+l[6:], width)
+			} else if strings.HasPrefix(l, "Assistant: ") {
+				rendered = markdown.WrapANSI(styleAsstTag.Render("Assistant: ")+markdown.Render(l[11:], markdown.Options{Width: width}), width)
+			} else {
+				rendered = markdown.Render(l, markdown.Options{Width: width})
+			}
+			lines = append(lines, strings.Split(rendered, "\n")...)
+		}
 	}
+
+	active := s.ActiveResponse.String()
+	if active != "" {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, styleAsstTag.Render("Assistant:"))
+		rendered := markdown.Render(active, markdown.Options{Width: width, Streaming: true})
+		if rendered != "" {
+			lines = append(lines, strings.Split(rendered, "\n")...)
+		}
+	}
+
 	if len(lines) == 0 {
 		lines = append(lines, lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Render("Awaiting input... Type your prompt below."))
 	}
@@ -185,7 +242,7 @@ func prepareLogLines(entries []LogEntry, width int) []string {
 			tag = styleLogErr.Render("[" + e.Category + "]")
 		}
 		raw := fmt.Sprintf("%s %s %s", t, tag, e.Message)
-		lines = append(lines, runewidth.Truncate(raw, width, "..."))
+		lines = append(lines, ansi.Truncate(raw, width, "..."))
 	}
 	return lines
 }
