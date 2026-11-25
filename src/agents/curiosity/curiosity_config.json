@@ -1,0 +1,172 @@
+{
+  "$schema": "https://assistant.local/schemas/agent_manifest_v1.json",
+  "agent_identifier": "curiosity",
+  "display_name": "Curiosity & System Audit Agent",
+  "version": "1.0.0",
+  "agent_aliases": [
+    "curiosity",
+    "audit",
+    "scout",
+    "onboard",
+    "explore"
+  ],
+  "fallback_capability": "system",
+  "model": {
+    "default": "google:gemini-3.5-flash",
+    "temperature": 0.2
+  },
+  "description": "Read-only system discovery, directory & app auditing, keybinding parsing (Hyprland/DMS/Zsh/Kitty), user personality/expectations calibration, and tailored PC workflow suggestions persisted into the Memory Vault.",
+  "routing_rules": [
+    "Assign when the user triggers curiosity mode, audit mode, system onboarding, or asks the assistant to learn their PC, directories, apps, hardware, keybindings, personality, or expectations.",
+    "Assign when the user asks for tailored automation suggestions based on their installed setup or wants to clarify folder purposes and workflow preferences."
+  ],
+  "tools": [
+    {
+      "name": "curiosity_scan_system",
+      "description": "Audits OS/distro, CPU/RAM/GPU/disks/battery/monitors, and desktop stack (Hyprland, DMS, Zsh, Kitty, tmux, CLI tools).",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_scan_directories",
+      "description": "Inspects $HOME, project hubs, ~/.config, and configured workspace paths to classify what each folder is for.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_scan_apps",
+      "description": "Discovers default MIME apps, running GUI windows, enabled user services, desktop apps, packages, and top CLI commands.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_scan_bindings",
+      "description": "Extracts Hyprland keybindings (live hyprctl + config includes), Kitty shortcuts, Zsh aliases/bindkeys, DMS configs, and tmux bindings.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_save_audit",
+      "description": "Runs a complete read-only system audit and persists curated system_info.md, directories.md, bindings.md, and suggestions.md into the Memory Vault.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "memory"
+    },
+    {
+      "name": "curiosity_profile_gap_check",
+      "description": "Inspects the Memory Vault to report what system knowledge is saved vs what personality, requirements, or expectation gaps remain.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "memory"
+    },
+    {
+      "name": "curiosity_get_questions",
+      "description": "Generates prioritized discovery and calibration questions based on gaps in devices, tech preferences, workflows, and expectations.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_ask_question",
+      "description": "Formulates and logs a focused curiosity/calibration question to present to the user about their devices, tech preferences, or workflows.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_remember_fact",
+      "description": "Records a discovered or user-provided fact into a dynamic category file in the Memory Vault (e.g. devices.md, tech_preferences.md, workflows.md, or custom category).",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "memory"
+    },
+    {
+      "name": "memory_read",
+      "description": "Reads or searches markdown files in the memory vault (profile.md, rules.md, system_info.md, directories.md, bindings.md, suggestions.md).",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "memory"
+    },
+    {
+      "name": "memory_add",
+      "description": "Adds or updates a structured entry under a specific section in a vault markdown file.",
+      "risk": "MEDIUM",
+      "execution_domain": "python_local",
+      "required_capability": "memory"
+    },
+    {
+      "name": "memory_remove",
+      "description": "Removes an outdated or corrected entry from a vault markdown file.",
+      "risk": "MEDIUM",
+      "execution_domain": "python_local",
+      "required_capability": "memory"
+    },
+    {
+      "name": "memory_create",
+      "description": "Creates a new topic markdown file in the memory vault and registers it in index.md.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "memory"
+    },
+    {
+      "name": "memory_store_fact",
+      "description": "Stores an atomic episodic fact or user expectation in vector/SQLite memory.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "memory"
+    },
+    {
+      "name": "memory_search",
+      "description": "Searches long-term episodic memory facts semantically.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "memory"
+    },
+    {
+      "name": "fs_list",
+      "description": "Lists files and directories for deeper targeted inspection.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "fs_read"
+    },
+    {
+      "name": "fs_read",
+      "description": "Reads non-sensitive config files or READMEs for deeper understanding.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "fs_read"
+    },
+    {
+      "name": "fs_ripgrep",
+      "description": "Searches text/config files for specific patterns.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "fs_read"
+    },
+    {
+      "name": "hypr_get_clients",
+      "description": "Inspects live open windows in Hyprland.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "hyprland"
+    },
+    {
+      "name": "hypr_get_monitors",
+      "description": "Inspects connected displays and active workspaces in Hyprland.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "hyprland"
+    },
+    {
+      "name": "hypr_get_workspaces",
+      "description": "Lists active Hyprland workspaces.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "hyprland"
+    }
+  ]
+}

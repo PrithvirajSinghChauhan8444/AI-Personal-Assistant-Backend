@@ -2,9 +2,15 @@
 
 DEFAULT_INDEX_MD = """# Memory Vault Index
 
-- [profile.md]: User identity, preferences, and connected email accounts.
-- [rules.md]: Behavioral rules, operational directives, and coding guidelines.
-- [system_info.md]: Hardware specs, desktop environment, system paths, and installed apps.
+- [profile.md]: User identity, personality, requirements, expectations, and communication style.
+- [rules.md]: Behavioral rules, operational directives, and automation boundaries.
+- [devices.md]: Device ecosystem, mobile/tablets, secondary PCs, homelab/servers, and peripherals.
+- [tech_preferences.md]: Preferred languages, package managers, frameworks, architecture, and editor configs.
+- [workflows.md]: Workflows, daily routines, network/hotspot habits, and workspace automations.
+- [system_info.md]: Hardware specs, OS/desktop stack, shell/terminal setup, default apps, and installed software.
+- [directories.md]: Annotated map of user directories, project repositories, and config folders.
+- [bindings.md]: Keybindings, window manager shortcuts, terminal bindings, and shell aliases.
+- [suggestions.md]: Tailored workflow suggestions and automation ideas discovered by Curiosity/Audit mode.
 """
 
 DEFAULT_PROFILE_MD = """# User Profile
@@ -13,12 +19,74 @@ DEFAULT_PROFILE_MD = """# User Profile
 - Name: User
 - Timezone: Asia/Kolkata
 
+## Personality and Work Style
+- Communication Style: Direct, technical, concise, zero fluff.
+- Role & Focus: Personal PC & workflow automation assistant (Claude Code-style operator for local PC handling).
+
+## Requirements and Expectations
+- Actionability: Know what to do, where to do it, and how to do it on this system before acting.
+- Safety & Confirmation: Proceed autonomously on read-only discovery and safe reversible tasks; confirm before destructive actions or external sends.
+
 ## Connected Accounts
 - [primary, personal] user@gmail.com (google)
 
 ## Preferences and Rules
 - Tone: Technical, direct, anti-slop, concise.
 - Email Policy: Draft-first, always confirm before dispatch.
+"""
+
+DEFAULT_DEVICES_MD = """# Device Ecosystem & Hardware Inventory
+
+## Primary Workstations
+- Host PC: Current audited machine
+
+## Mobile & Tablets
+<!-- Record phones, tablets, Android/iOS devices, e-readers -->
+
+## Secondary Machines & Homelab / Servers
+<!-- Record laptops, secondary desktops, Raspberry Pis, home servers, cloud VPS -->
+
+## Peripherals & Accessories
+<!-- Record key peripherals, external monitors, DACs, keyboards, drawing tablets, gamepads -->
+
+## Network & Connectivity
+<!-- Record mobile hotspots, home routers, VPNs, remote access setups -->
+"""
+
+DEFAULT_TECH_PREFERENCES_MD = """# Technical Preferences & Standards
+
+## Languages & Runtimes
+<!-- Preferred programming languages, runtimes, versions -->
+
+## Package Managers & CLI Tools
+<!-- Preferred package managers (e.g. paru, pacman, uv, cargo, npm), preferred CLI power tools -->
+
+## Frameworks & Architecture
+<!-- Preferred backend/frontend frameworks, architecture patterns -->
+
+## Editor & Terminal Setup
+<!-- Preferred editor, configs, terminal multiplexer settings -->
+
+## Cloud, AI & Deployment
+<!-- Preferred LLM models, local vs cloud inference, Docker/container preferences -->
+
+## Code Style & Testing
+<!-- TDD vs test-after, formatting rules, commit styles -->
+"""
+
+DEFAULT_WORKFLOWS_MD = """# Workflows & Automation Routines
+
+## Daily Rituals & Startup
+<!-- Morning startup applications, night routines, focus modes -->
+
+## Network & Hotspot Routines
+<!-- Connection automation, fallback networks, hotspot toggles -->
+
+## Display & Workspace Management
+<!-- Window tiling rules, external monitor hotplug workflows, audio sinks -->
+
+## Backup & Storage Routines
+<!-- Backup targets, archive directories, cleanup preferences -->
 """
 
 DEFAULT_RULES_MD = """# Assistant Rules & Guidelines

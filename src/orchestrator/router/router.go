@@ -41,6 +41,11 @@ var KnownAgentAliases = map[string]string{
 	"calendar":     "productivity",
 	"memory":       "memory",
 	"mem":          "memory",
+	"curiosity":    "curiosity",
+	"audit":        "curiosity",
+	"scout":        "curiosity",
+	"onboard":      "curiosity",
+	"explore":      "curiosity",
 }
 
 // TaskRouter determines whether an inbound request follows the direct fast-path or manager coordination.

@@ -19,9 +19,12 @@ from src.memory.vault.section_editor import (
     upsert_section_entry,
 )
 from src.memory.vault.templates import (
+    DEFAULT_DEVICES_MD,
     DEFAULT_PROFILE_MD,
     DEFAULT_RULES_MD,
     DEFAULT_SYSTEM_INFO_MD,
+    DEFAULT_TECH_PREFERENCES_MD,
+    DEFAULT_WORKFLOWS_MD,
 )
 
 
@@ -39,6 +42,9 @@ class VaultManager:
         self._init_profile()
         self._init_file("rules.md", DEFAULT_RULES_MD)
         self._init_file("system_info.md", DEFAULT_SYSTEM_INFO_MD)
+        self._init_file("devices.md", DEFAULT_DEVICES_MD)
+        self._init_file("tech_preferences.md", DEFAULT_TECH_PREFERENCES_MD)
+        self._init_file("workflows.md", DEFAULT_WORKFLOWS_MD)
 
     def _init_file(self, filename: str, default_content: str) -> Path:
         target = self.root_dir / filename
@@ -138,3 +144,92 @@ class VaultManager:
     def get_rules_markdown(self) -> str:
         """Returns the current rules.md contents for startup grounding."""
         return self.read("rules.md")
+
+    def get_system_info_markdown(self) -> str:
+        """Returns the current system_info.md contents if present."""
+        return self.read("system_info.md")
+
+    def get_optional_markdown(self, filename: str) -> str:
+        """Reads a vault markdown file if it exists, returning empty string otherwise."""
+        try:
+            target = safe_vault_path(self.root_dir, filename)
+            if target.is_file():
+                return target.read_text(encoding="utf-8").strip()
+        except Exception:
+            pass
+        return ""
+
+    @staticmethod
+    def _truncate_block(text: str, max_chars: int, file_hint: str) -> str:
+        cleaned = text.strip()
+        if not cleaned or len(cleaned) <= max_chars:
+            return cleaned
+        cutoff = cleaned.rfind("\n", 0, max_chars)
+        if cutoff < max_chars // 2:
+            cutoff = max_chars
+        return (
+            cleaned[:cutoff].rstrip()
+            + f"\n... [truncated; call memory_read(file=\"{file_hint}\") for full details]"
+        )
+
+    def record_dynamic_fact(
+        self,
+        category: str,
+        section: str,
+        content: str,
+        key: Optional[str] = None,
+    ) -> str:
+        """Dynamically creates or updates an entry under any category file (e.g. 'devices', 'tech_preferences', 'homelab')."""
+        raw_name = category.strip().lower().replace(" ", "_")
+        if not raw_name.endswith(".md"):
+            raw_name += ".md"
+
+        target = safe_vault_path(self.root_dir, raw_name)
+        if not target.is_file():
+            title = target.stem.replace("_", " ").title()
+            initial_content = f"# {title}\n\n## {section}\n"
+            self.create(raw_name, f"User knowledge category for {title}", initial_content)
+
+        return self.add(raw_name, section, content, key=key)
+
+    def get_compact_grounding_digest(
+        self,
+        include_system: bool = True,
+        max_profile_chars: int = 4500,
+        max_rules_chars: int = 2500,
+        max_devices_chars: int = 2000,
+        max_tech_pref_chars: int = 2000,
+        max_system_chars: int = 3500,
+        max_dirs_chars: int = 3000,
+        max_bindings_chars: int = 2000,
+    ) -> str:
+        """Assembles a token-bounded grounding digest from profile, rules, and system audit files."""
+        sections = []
+
+        profile_md = self.get_optional_markdown("profile.md")
+        if profile_md:
+            sections.append(self._truncate_block(profile_md, max_profile_chars, "profile.md"))
+
+        rules_md = self.get_optional_markdown("rules.md")
+        if rules_md:
+            sections.append(self._truncate_block(rules_md, max_rules_chars, "rules.md"))
+
+        devices_md = self.get_optional_markdown("devices.md")
+        if devices_md:
+            sections.append(self._truncate_block(devices_md, max_devices_chars, "devices.md"))
+
+        tech_pref_md = self.get_optional_markdown("tech_preferences.md")
+        if tech_pref_md:
+            sections.append(self._truncate_block(tech_pref_md, max_tech_pref_chars, "tech_preferences.md"))
+
+        if include_system:
+            for fname, limit in (
+                ("system_info.md", max_system_chars),
+                ("directories.md", max_dirs_chars),
+                ("bindings.md", max_bindings_chars),
+            ):
+                content = self.get_optional_markdown(fname)
+                if content:
+                    sections.append(self._truncate_block(content, limit, fname))
+
+        return "\n\n".join(s for s in sections if s).strip()

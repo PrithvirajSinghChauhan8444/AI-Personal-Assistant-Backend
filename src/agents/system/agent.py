@@ -48,8 +48,36 @@ class SystemAgent:
             model_name=model_name,
             session_id=session_id,
         )
+        grounding_context = ""
+        active_memory = memory_engine
+        if active_memory is None:
+            try:
+                from src.memory.engine import MemoryEngine
+                active_memory = MemoryEngine()
+            except Exception:
+                active_memory = None
+
+        if active_memory and hasattr(active_memory, "build_grounding_prompt"):
+            try:
+                grounding_context = active_memory.build_grounding_prompt()
+            except Exception:
+                grounding_context = ""
+        if not grounding_context:
+            try:
+                from src.memory.vault.vault_manager import VaultManager
+                digest = VaultManager().get_compact_grounding_digest()
+                if digest:
+                    grounding_context = f"=== User Context and Memory Grounding ===\n\n{digest}"
+            except Exception:
+                grounding_context = ""
+
         request_context = _build_request_context(history)
-        effective_prompt = f"{self.system_prompt}\n\n{env_context}\n\n{request_context}"
+        prompt_sections = [self.system_prompt, env_context]
+        if grounding_context:
+            prompt_sections.append(grounding_context)
+        if request_context:
+            prompt_sections.append(request_context)
+        effective_prompt = "\n\n".join(s for s in prompt_sections if s)
 
         ctx = AgentContext(
             session_id=session_id,
@@ -65,7 +93,7 @@ class SystemAgent:
         return await run_worker_agent(
             ctx=ctx,
             model_client=self.model_client,
-            memory_engine=memory_engine,
+            memory_engine=active_memory,
             pipe_emitter=pipe_emitter,
             pipe_reader=pipe_reader,
         )

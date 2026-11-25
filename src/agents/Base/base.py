@@ -232,6 +232,14 @@ class BaseAgent:
         except Exception:
             effective_prompt = base_prompt
 
+        if self._memory_engine is not None and hasattr(self._memory_engine, "build_grounding_prompt"):
+            try:
+                grounding = self._memory_engine.build_grounding_prompt()
+                if grounding and "=== User Context and Memory Grounding ===" not in effective_prompt:
+                    effective_prompt = f"{effective_prompt}\n\n{grounding}".strip()
+            except Exception:
+                pass
+
         return ContextBuilder.build(
             session_id=session_id,
             turn_id=turn_id,

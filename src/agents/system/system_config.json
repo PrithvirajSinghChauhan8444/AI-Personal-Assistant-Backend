@@ -185,7 +185,7 @@
     },
     {
       "name": "fs_share_file",
-      "description": "Shares a file from the host filesystem directly to the user's active Telegram chat without reading file contents into context.",
+      "description": "Shares single files, multiple specific files, glob patterns, or directories from the host filesystem directly to the user's active Telegram chat with delivery confirmation and without reading file contents into context.",
       "risk": "LOW",
       "execution_domain": "go_native",
       "required_capability": "fs_read"
@@ -287,6 +287,20 @@
       "risk": "LOW",
       "execution_domain": "go_native",
       "required_capability": "hyprland"
+    },
+    {
+      "name": "memory_read",
+      "description": "Reads or searches markdown files in the memory vault (profile.md, rules.md, system_info.md, directories.md, bindings.md).",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "memory"
+    },
+    {
+      "name": "consult_memory",
+      "description": "Queries the memory vault for user preferences, hardware specs, directory purposes, keybindings, or stored knowledge.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "memory"
     },
     {
       "name": "hypr_keyword",

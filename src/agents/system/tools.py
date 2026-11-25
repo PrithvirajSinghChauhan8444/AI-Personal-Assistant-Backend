@@ -3,8 +3,13 @@
 from typing import List
 
 from src.agents.contracts import ToolDefinition
+from src.memory.tools.tool_definitions import CONSULT_MEMORY_TOOL, VAULT_MEMORY_TOOLS
 
-SYSTEM_TOOLS: List[ToolDefinition] = [
+_SYSTEM_READONLY_MEMORY_TOOLS: List[ToolDefinition] = [
+    t for t in VAULT_MEMORY_TOOLS if t.name == "memory_read"
+] + [CONSULT_MEMORY_TOOL]
+
+SYSTEM_TOOLS: List[ToolDefinition] = _SYSTEM_READONLY_MEMORY_TOOLS + [
     # Process & Execution
     ToolDefinition(
         name="sys_exec",
@@ -359,16 +364,28 @@ SYSTEM_TOOLS: List[ToolDefinition] = [
     ToolDefinition(
         name="fs_share_file",
         category="filesystem",
-        description="Shares a file from the host filesystem directly to the user's active Telegram chat without reading file contents into context.",
+        description="Shares single files, multiple specific files, glob patterns, or directories from the host filesystem directly to the user's active Telegram chat and returns delivery confirmation without reading file contents into context.",
         risk="LOW",
-        prompt_usage_tip="Use to send, share, or download a file to the user's Telegram chat. Does not read contents into context, preserving complete privacy.",
+        prompt_usage_tip="Use to send, share, or download one or more files (via 'paths'), glob matches, or entire directories (archived as .zip by default, or individual files via directory_mode='files') to Telegram. Always check the returned 'status' and 'results' to confirm delivery.",
         parameters={
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "Absolute or home-relative path of the file to share to Telegram"},
-                "caption": {"type": "string", "description": "Optional message caption to accompany the document"},
+                "path": {"type": "string", "description": "Absolute or home-relative path of a file, directory, or glob pattern to share to Telegram"},
+                "paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "List of specific file, directory, or glob paths to share in one batch",
+                },
+                "caption": {"type": "string", "description": "Optional message caption to accompany the shared file(s)"},
+                "directory_mode": {
+                    "type": "string",
+                    "enum": ["archive", "files"],
+                    "description": "How to share directories: 'archive' (default, zips directory preserving structure) or 'files' (sends regular files individually)",
+                },
+                "recursive": {"type": "boolean", "description": "Include subdirectories when sharing a directory (default: true)"},
+                "include_hidden": {"type": "boolean", "description": "Include hidden dotfiles/dotdirs inside shared directories (default: false)"},
+                "max_files": {"type": "integer", "description": "Maximum individual files to send per directory when directory_mode='files' (default: 25, max: 100)"},
             },
-            "required": ["path"],
         },
     ),
 

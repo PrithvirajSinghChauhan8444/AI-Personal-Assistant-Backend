@@ -212,16 +212,21 @@ class MemoryEngine(MemoryEngineProtocol):
             turn_id=turn_id,
         )
 
-    def build_grounding_prompt(self) -> str:
-        """Assembles User Profile and Rules into the agent grounding context."""
-        parts = [
-            "=== User Context and Memory Grounding ===",
-            "",
-            self.vault.get_profile_markdown(),
-            "",
-            self.vault.get_rules_markdown(),
-        ]
-        return "\n".join(parts).strip()
+    def build_grounding_prompt(self, include_system: bool = True) -> str:
+        """Assembles User Profile, Rules, and System Audit knowledge into the agent grounding context."""
+        digest = ""
+        if hasattr(self.vault, "get_compact_grounding_digest"):
+            digest = self.vault.get_compact_grounding_digest(include_system=include_system)
+
+        if not digest:
+            parts = [
+                self.vault.get_profile_markdown(),
+                "",
+                self.vault.get_rules_markdown(),
+            ]
+            digest = "\n".join(parts).strip()
+
+        return f"=== User Context and Memory Grounding ===\n\n{digest}".strip()
 
     def schedule_background_reflection(
         self,

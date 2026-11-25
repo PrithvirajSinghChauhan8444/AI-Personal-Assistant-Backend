@@ -5,6 +5,12 @@
     "model_override": "google:gemini-2.5-flash",
     "temperature": 0.2
   },
+  "curiosity": {
+    "config_path": "src/agents/curiosity/curiosity_config.json",
+    "enabled": true,
+    "model_override": "google:gemini-3.5-flash",
+    "temperature": 0.2
+  },
   "manager": {
     "auto_heal_deadlocks": true,
     "description": "Layer 2 Cognitive Planner that decomposes user requests into actionable DAG task plans.",

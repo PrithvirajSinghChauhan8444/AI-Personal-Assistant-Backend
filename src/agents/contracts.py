@@ -13,6 +13,7 @@ class AgentType(str, Enum):
     BROWSER = "browser"
     PRODUCTIVITY = "productivity"
     MEMORY = "memory"
+    CURIOSITY = "curiosity"
     SUMMARIZER = "summarizer"
 
 
