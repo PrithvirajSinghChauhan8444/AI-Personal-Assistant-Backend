@@ -194,6 +194,16 @@ func (r *TerminalREPL) handleSlashCommand(ctx context.Context, input string) (ha
 		r.handleAgentToggleCommand(target, false)
 		return true, false
 
+	case lower == "/curiosity" || strings.HasPrefix(lower, "/curiosity ") || lower == "/audit" || strings.HasPrefix(lower, "/audit "):
+		scope := ""
+		if strings.HasPrefix(lower, "/curiosity") {
+			scope = strings.TrimSpace(trimmed[len("/curiosity"):])
+		} else {
+			scope = strings.TrimSpace(trimmed[len("/audit"):])
+		}
+		r.handleCuriosityModeCommand(ctx, scope)
+		return true, false
+
 	default:
 		if strings.HasPrefix(lower, "/") {
 			fmt.Fprintf(r.out, "%s Unknown command: %s. Type /help for available commands.\n", ErrorStyle.Render("❌"), trimmed)
@@ -377,7 +387,7 @@ func (r *TerminalREPL) handleSwitchAgentCommand(target string) {
 		}
 		ag, ok := catalog.Agents[clean]
 		if !ok {
-			fmt.Fprintf(r.out, "%s Unknown agent %q. Available: system, browser, research, productivity, memory, manager\n",
+			fmt.Fprintf(r.out, "%s Unknown agent %q. Available: system, browser, research, productivity, memory, curiosity, manager\n",
 				ErrorStyle.Render("❌"), clean)
 			return
 		}
@@ -448,6 +458,52 @@ func (r *TerminalREPL) handleAgentToggleCommand(agentID string, enable bool) {
 		}
 		fmt.Fprintf(r.out, "%s Agent @%s is now %s.\n", SuccessStyle.Render("✔"), agentID, state)
 	}
+}
+
+func buildCuriosityPrompt(scope string) string {
+	clean := strings.ToLower(strings.TrimSpace(scope))
+	switch clean {
+	case "", "full", "all", "deep":
+		return "Run Curiosity & System Audit Mode: perform a full read-only audit of my system, hardware, OS/desktop stack, directories, apps, and keybindings; save everything into the Memory Vault (system_info.md, directories.md, bindings.md, suggestions.md); give me tailored workflow suggestions; and check profile gaps so you can ask me concise questions about my personality, requirements, and expectations."
+	case "quick", "refresh":
+		return "Run a quick Curiosity system audit refresh: rescan hardware, desktop stack, directories, apps, and keybindings, update the Memory Vault, and highlight anything new or changed plus top suggestions."
+	case "dirs", "dir", "directories", "folders":
+		return "Run Curiosity directory audit: scan my home, project, workspace, and config directories, explain what each folder is for, save directories.md to the Memory Vault, and ask me about any ambiguous folders."
+	case "apps", "software":
+		return "Run Curiosity apps & usage audit: inspect my default apps, GUI apps, running services, installed packages, and frequent CLI commands, update system_info.md in the Memory Vault, and suggest useful workflows."
+	case "bindings", "binds", "keybinds", "shortcuts":
+		return "Run Curiosity bindings audit: inspect my Hyprland keybindings, Kitty shortcuts, Zsh aliases/bindkeys, DMS configs, and tmux bindings, save bindings.md to the Memory Vault, and explain my shortcut layout."
+	case "hardware", "system", "hw":
+		return "Run Curiosity hardware & OS stack audit: inspect CPU, RAM, GPU, storage, battery, monitors, OS/distro, WM, shell, and terminal, update system_info.md in the Memory Vault, and suggest system-specific optimizations."
+	case "interview", "profile", "personality", "expectations":
+		return "Run Curiosity calibration interview: check my Memory Vault gaps for personality, communication style, requirements, and PC-handling expectations, summarize what you already know, and ask me crisp questions to fill any gaps."
+	case "questions", "ask", "curious", "learn":
+		return "Run Curiosity question generation: check my Memory Vault and audited system context, retrieve high-priority discovery questions about my devices, tech preferences, and workflows using curiosity_get_questions, and ask me the top questions."
+	case "devices", "device":
+		return "Run Curiosity device audit: review devices.md in the Memory Vault, check for any uncataloged mobile phones, tablets, secondary machines, or homelab hardware based on installed tools and network hints, and ask me to catalog my device ecosystem."
+	case "tech", "preferences", "stacks":
+		return "Run Curiosity tech preferences audit: inspect tech_preferences.md, review installed runtimes and package managers, and ask me to define my preferred programming languages, frameworks, package tools, and coding standards."
+	case "status", "gaps":
+		return "Check Curiosity & Memory Vault audit status using curiosity_profile_gap_check and summarize what system knowledge, directories, bindings, and user expectations are saved vs missing."
+	default:
+		return fmt.Sprintf("Run Curiosity & System Audit Mode focused on: %s. Save verified findings to the Memory Vault and suggest relevant workflows.", scope)
+	}
+}
+
+func (r *TerminalREPL) handleCuriosityModeCommand(ctx context.Context, scope string) {
+	r.activeAgent = "curiosity"
+	if r.gw != nil {
+		_ = r.gw.SetAgentStatus("curiosity", true)
+		_ = r.gw.SetActiveAgent(r.sessionID, "curiosity")
+	}
+
+	fmt.Fprintf(r.out, "%s Entered %s mode (subsequent replies stay in @curiosity until '/switch auto').\n",
+		SuccessStyle.Render("✔"), AgentBadge("curiosity"))
+
+	if r.gw == nil {
+		return
+	}
+	r.executeInteractiveTurn(ctx, buildCuriosityPrompt(scope))
 }
 
 func (r *TerminalREPL) executeInteractiveTurn(ctx context.Context, prompt string) {

@@ -41,6 +41,8 @@ func AgentBadge(agent string) string {
 		color = lipgloss.Color("#F472B6") // Pink
 	case "memory", "memoryagent":
 		color = lipgloss.Color("#EC4899") // Hot Pink / Fuchsia
+	case "curiosity", "curiosityagent":
+		color = lipgloss.Color("#14B8A6") // Teal
 	case "orchestrator":
 		color = lipgloss.Color("#FB923C") // Orange
 	case "cli":
@@ -75,7 +77,9 @@ func RenderHelp() string {
 	builder.WriteString("  /daemon stop <name>            - Stop a background daemon\n")
 	builder.WriteString("  /daemon restart <name>         - Restart a background daemon\n")
 	builder.WriteString("  /agents                        - List registered agents, models, and tools\n")
-	builder.WriteString("  /switch <agent>                - Switch active session agent (e.g. browser, auto)\n")
+	builder.WriteString("  /curiosity [scope]             - Enter Curiosity/Audit mode to learn your PC & preferences\n")
+	builder.WriteString("  /audit [scope]                 - Alias for /curiosity (scopes: full, dirs, apps, bindings, devices, tech, questions, interview)\n")
+	builder.WriteString("  /switch <agent>                - Switch active session agent (e.g. browser, curiosity, auto)\n")
 	builder.WriteString("  /agent switch <agent>          - Switch active session agent\n")
 	builder.WriteString("  /agent enable <id>             - Enable a specialist agent\n")
 	builder.WriteString("  /agent disable <id>            - Disable a specialist agent\n")
@@ -91,6 +95,7 @@ func RenderHelp() string {
 	builder.WriteString("  @research <topic>              - Invoke Research Agent for deep investigation\n")
 	builder.WriteString("  @productivity <task>           - Invoke Productivity Agent for email/calendar\n")
 	builder.WriteString("  @memory <task>                 - Invoke Memory Agent for personal memory & rules\n")
+	builder.WriteString("  @curiosity <scope/answer>      - Invoke Curiosity Agent for system audit & calibration\n")
 	builder.WriteString("  <query>                        - Auto-routed or sent to currently switched agent\n\n")
 	return builder.String()
 }

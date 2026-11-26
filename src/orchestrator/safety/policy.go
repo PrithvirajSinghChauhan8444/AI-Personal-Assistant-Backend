@@ -196,6 +196,15 @@ func (g *Gatekeeper) registerDefaults() {
 		{"memory_search", "memory"},
 		{"memory_read", "memory"},
 		{"consult_memory", "memory"},
+		{"curiosity_scan_system", "curiosity"},
+		{"curiosity_scan_directories", "curiosity"},
+		{"curiosity_scan_apps", "curiosity"},
+		{"curiosity_scan_bindings", "curiosity"},
+		{"curiosity_save_audit", "memory"},
+		{"curiosity_profile_gap_check", "memory"},
+		{"curiosity_get_questions", "curiosity"},
+		{"curiosity_ask_question", "curiosity"},
+		{"curiosity_remember_fact", "memory"},
 	}
 	for _, t := range lowRiskTools {
 		g.RegisterPolicy(ToolPolicy{
@@ -239,6 +248,7 @@ func (g *Gatekeeper) registerDefaults() {
 		{"research", "research"},
 		{"productivity", "productivity"},
 		{"memory", "memory"},
+		{"curiosity", "curiosity"},
 		{"manager", "manager"},
 		{"summarizer", "summarizer"},
 	}

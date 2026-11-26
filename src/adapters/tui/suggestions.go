@@ -15,14 +15,16 @@ type SuggestionEngine struct {
 // NewSuggestionEngine initializes default commands and known agent specialists.
 func NewSuggestionEngine(agentIdentifiers []string) *SuggestionEngine {
 	commands := []SuggestionItem{
-		{Token: "/help", Title: "Help", Description: "Show available commands, agents, and keybindings", Kind: KindSlashCommand},
-		{Token: "/status", Title: "Status", Description: "Inspect memory, active goroutines, and gateway health", Kind: KindSlashCommand},
-		{Token: "/switch", Title: "Switch Agent", Description: "Set session focus to an agent (e.g. /switch browser)", Kind: KindSlashCommand},
-		{Token: "/daemons", Title: "Daemons", Description: "List and manage background supervisor daemons", Kind: KindSlashCommand},
-		{Token: "/models", Title: "Models", Description: "List Google GenAI models and active assignments", Kind: KindSlashCommand},
+		{Token: "/audit", Title: "Audit Mode", Description: "Alias for /curiosity — audit PC, dirs, apps, bindings & expectations", Kind: KindSlashCommand},
 		{Token: "/checkpoint", Title: "Checkpoint", Description: "Save an immediate state snapshot of the active session", Kind: KindSlashCommand},
 		{Token: "/clear", Title: "Clear", Description: "Clear the response screen conversation history", Kind: KindSlashCommand},
+		{Token: "/curiosity", Title: "Curiosity Mode", Description: "Audit hardware, OS, DMS/Hyprland/Zsh/Kitty, dirs, apps & save to memory", Kind: KindSlashCommand},
+		{Token: "/daemons", Title: "Daemons", Description: "List and manage background supervisor daemons", Kind: KindSlashCommand},
 		{Token: "/exit", Title: "Exit", Description: "Safely restore terminal and terminate session", Kind: KindSlashCommand},
+		{Token: "/help", Title: "Help", Description: "Show available commands, agents, and keybindings", Kind: KindSlashCommand},
+		{Token: "/models", Title: "Models", Description: "List Google GenAI models and active assignments", Kind: KindSlashCommand},
+		{Token: "/status", Title: "Status", Description: "Inspect memory, active goroutines, and gateway health", Kind: KindSlashCommand},
+		{Token: "/switch", Title: "Switch Agent", Description: "Set session focus to an agent (e.g. /switch browser, /switch curiosity)", Kind: KindSlashCommand},
 	}
 
 	agentItems := []SuggestionItem{

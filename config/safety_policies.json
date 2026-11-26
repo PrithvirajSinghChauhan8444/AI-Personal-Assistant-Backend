@@ -26,6 +26,84 @@
       "required_capability": "productivity"
     },
     {
+      "name": "memory",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "memory"
+    },
+    {
+      "name": "curiosity",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_scan_system",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_scan_directories",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_scan_apps",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_scan_bindings",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_save_audit",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "memory"
+    },
+    {
+      "name": "curiosity_profile_gap_check",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "memory"
+    },
+    {
+      "name": "curiosity_get_questions",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_ask_question",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "curiosity"
+    },
+    {
+      "name": "curiosity_remember_fact",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "memory"
+    },
+    {
+      "name": "memory_read",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "memory"
+    },
+    {
+      "name": "consult_memory",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "memory"
+    },
+    {
       "name": "manager",
       "risk": "LOW",
       "requires_interactive": false,

@@ -57,7 +57,7 @@ func NewTUIAdapter(gw *gateway.Gateway, in io.Reader, out io.Writer, sessionID s
 		}
 	}
 	if len(agents) == 0 {
-		agents = []string{"system", "browser", "research", "productivity", "memory"}
+		agents = []string{"system", "browser", "research", "productivity", "memory", "curiosity"}
 	}
 
 	engine := NewSuggestionEngine(agents)
@@ -406,11 +406,28 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 		a.state.AppendMessage(RoleSystem, "**Active Model:** `"+a.state.AssignedModel+"`")
 		a.state.AppendLog("SYS", "Active model assignment: "+a.state.AssignedModel, false)
 
+	case lower == "/curiosity" || strings.HasPrefix(lower, "/curiosity ") || lower == "/audit" || strings.HasPrefix(lower, "/audit "):
+		scope := ""
+		if strings.HasPrefix(lower, "/curiosity") {
+			scope = strings.TrimSpace(cmd[len("/curiosity"):])
+		} else {
+			scope = strings.TrimSpace(cmd[len("/audit"):])
+		}
+		a.state.ActiveAgent = "curiosity"
+		if a.gw != nil {
+			_ = a.gw.SetAgentStatus("curiosity", true)
+			_ = a.gw.SetActiveAgent(a.sessionID, "curiosity")
+		}
+		a.state.AppendLog("SYS", "Entered Curiosity / Audit mode (@curiosity)", false)
+		auditPrompt := buildTUICuriosityPrompt(scope)
+		a.submitTurn(ctx, auditPrompt)
+
 	case lower == "/help":
 		helpMD := strings.Join([]string{
 			"### Available Commands",
+			"- `/curiosity [scope]` (or `/audit [scope]`) — Enter Curiosity/Audit mode to scan your system & calibrate expectations",
 			"- `/status` — Inspect system vitals and memory",
-			"- `/switch <name>` — Direct prompt to agent (e.g. `/switch browser`)",
+			"- `/switch <name>` — Direct prompt to agent (e.g. `/switch browser`, `/switch curiosity`, `/switch auto`)",
 			"- `/daemons` — Inspect background supervisor daemons",
 			"- `/models` — Show model assignments",
 			"- `/clear` — Clear response window",
@@ -428,6 +445,30 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 		a.state.AppendMessage(RoleSystem, "Unknown command: `"+cmd+"` (Type `/help` for options)")
 	}
 	return false
+}
+
+func buildTUICuriosityPrompt(scope string) string {
+	clean := strings.ToLower(strings.TrimSpace(scope))
+	switch clean {
+	case "", "full", "all", "deep":
+		return "Run Curiosity & System Audit Mode: perform a full read-only audit of my system, hardware, OS/desktop stack, directories, apps, and keybindings; save everything into the Memory Vault (system_info.md, directories.md, bindings.md, suggestions.md); give me tailored workflow suggestions; and check profile gaps so you can ask me concise questions about my personality, requirements, and expectations."
+	case "dirs", "dir", "directories", "folders":
+		return "Run Curiosity directory audit: scan my home, project, workspace, and config directories, explain what each folder is for, save directories.md to the Memory Vault, and ask me about any ambiguous folders."
+	case "apps", "software":
+		return "Run Curiosity apps & usage audit: inspect my default apps, GUI apps, running services, installed packages, and frequent CLI commands, update system_info.md in the Memory Vault, and suggest useful workflows."
+	case "bindings", "binds", "keybinds", "shortcuts":
+		return "Run Curiosity bindings audit: inspect my Hyprland keybindings, Kitty shortcuts, Zsh aliases/bindkeys, DMS configs, and tmux bindings, save bindings.md to the Memory Vault, and explain my shortcut layout."
+	case "interview", "profile", "personality", "expectations":
+		return "Run Curiosity calibration interview: check my Memory Vault gaps for personality, communication style, requirements, and PC-handling expectations, summarize what you already know, and ask me crisp questions to fill any gaps."
+	case "questions", "ask", "curious", "learn":
+		return "Run Curiosity question generation: check my Memory Vault and audited system context, retrieve high-priority discovery questions about my devices, tech preferences, and workflows using curiosity_get_questions, and ask me the top questions."
+	case "devices", "device":
+		return "Run Curiosity device audit: review devices.md in the Memory Vault, check for any uncataloged mobile phones, tablets, secondary machines, or homelab hardware based on installed tools and network hints, and ask me to catalog my device ecosystem."
+	case "tech", "preferences", "stacks":
+		return "Run Curiosity tech preferences audit: inspect tech_preferences.md, review installed runtimes and package managers, and ask me to define my preferred programming languages, frameworks, package tools, and coding standards."
+	default:
+		return fmt.Sprintf("Run Curiosity & System Audit Mode focused on: %s. Save verified findings to the Memory Vault and suggest relevant workflows.", scope)
+	}
 }
 
 func (a *TUIAdapter) submitTurn(ctx context.Context, prompt string) {
