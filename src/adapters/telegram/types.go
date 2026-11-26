@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"assistant/src/gateway"
+	"assistant/src/orchestrator/session"
 )
 
 // ParseMode defines the text formatting mode for Telegram messages.
@@ -135,6 +136,15 @@ type Config struct {
 
 	// Restarter provides the mechanism for restarting the assistant process remotely.
 	Restarter Restarter
+
+	// ConfigDir points to the config directory containing credentials and tokens (default: "config").
+	ConfigDir string
+
+	// Store provides SQLite session persistence to resume active sessions across restarts.
+	Store session.Store
+
+	// SessionTimeout defines the inactivity duration after which a fresh session is started (default: 2 hours).
+	SessionTimeout time.Duration
 }
 
 // DefaultThrottleInterval is the default rate limit delay between progress edits.
@@ -145,3 +155,6 @@ const DefaultPollingTimeout = 30 * time.Second
 
 // DefaultMaxMessageLength is the safe character threshold under Telegram's 4096 rune limit.
 const DefaultMaxMessageLength = 3500
+
+// DefaultSessionTimeout is the default inactivity timeout after which a new Telegram session is started.
+const DefaultSessionTimeout = 2 * time.Hour

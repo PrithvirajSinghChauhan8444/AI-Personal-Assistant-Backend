@@ -200,7 +200,8 @@ func FormatHelp() string {
 	return `🤖 *AI Assistant — Telegram Gateway Commands*
 
 • Send any text prompt to initiate an interactive turn.
-• */getfile* ` + "`<path>`" + ` — Send a file from your system directly to this chat.
+• */login* ` + "`[account]`" + ` — Connect Google Workspace account & get authorization login link.
+• */getfile* ` + "`[--files] <path...>`" + ` — Send file(s), globs, or directories (zipped by default, or use --files) directly to this chat.
 • */reset* or */clear* — Start a fresh conversation session.
 • */status* — View live execution phase and active tasks.
 • */restart* — Rebuild and restart the assistant server to apply changes.

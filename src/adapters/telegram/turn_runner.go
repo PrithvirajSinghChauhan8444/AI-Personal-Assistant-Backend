@@ -2,7 +2,6 @@ package telegram
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"time"
 
 	"assistant/src/gateway"
+	"assistant/src/tools/fs"
+	"assistant/src/tools/workspace"
 )
 
 // TurnRunner executes a single turn lifecycle between Gateway and a Telegram chat.
@@ -37,6 +38,10 @@ type TurnRunner struct {
 	planSummary      string
 	answerBuffer     strings.Builder
 	finalized        bool
+
+	uploadWg     sync.WaitGroup
+	uploadMu     sync.Mutex
+	uploadErrors []string
 }
 
 // NewTurnRunner constructs a TurnRunner for a single inbound Telegram request.
@@ -73,6 +78,19 @@ func NewTurnRunner(
 
 // Run submits the turn to the Gateway and processes the outbound event stream to completion.
 func (r *TurnRunner) Run(ctx context.Context) error {
+	// Register synchronous session file share handler so fs_share_file delivers directly
+	// to this chat and receives real Telegram Bot API delivery confirmation.
+	shareHandler := NewTelegramSessionShareHandler(r.client, r.chatID)
+	fs.RegisterSessionShareHandler(r.sessionID, shareHandler)
+	defer fs.UnregisterSessionShareHandler(r.sessionID)
+	defer r.uploadWg.Wait()
+
+	// Register session auth handler so google_auth_login delivers live authorization links
+	// directly to this Telegram chat with interactive inline action buttons.
+	authHandler := NewTelegramSessionAuthHandler(r.client, r.chatID)
+	workspace.RegisterSessionAuthHandler(r.sessionID, authHandler)
+	defer workspace.UnregisterSessionAuthHandler(r.sessionID)
+
 	rawReq := gateway.InboundTurnRequest{
 		SessionID: r.sessionID,
 		UserID:    fmt.Sprintf("telegram:%d", r.userID),
@@ -168,16 +186,22 @@ func (r *TurnRunner) handleEvent(ctx context.Context, ev gateway.OutboundEvent) 
 	case gateway.EventToolResult:
 		r.activeTool = ""
 		if ev.ToolResult != nil && strings.EqualFold(ev.ToolResult.ToolName, "fs_share_file") && !ev.ToolResult.IsError {
-			filePath, caption := extractShareFileTarget(ev.ToolResult)
-			if filePath != "" {
-				go func(fp, cap string) {
-					_ = r.client.SendChatAction(context.Background(), r.chatID, "upload_document")
-					if err := r.client.SendDocument(context.Background(), r.chatID, fp, cap); err != nil {
-						r.mu.Lock()
-						r.answerBuffer.WriteString(fmt.Sprintf("\n⚠️ Failed to upload file %s to Telegram: %v\n", filepath.Base(fp), err))
-						r.mu.Unlock()
+			alreadyDispatched, items := ExtractShareFileTargets(ev.ToolResult)
+			if !alreadyDispatched && len(items) > 0 {
+				r.uploadWg.Add(1)
+				go func(batch []fs.ShareFileItem) {
+					defer r.uploadWg.Done()
+					defer fs.CleanupShareItems(batch)
+					handler := NewTelegramSessionShareHandler(r.client, r.chatID)
+					results, _ := handler.ShareFiles(context.Background(), batch)
+					for _, res := range results {
+						if res.Status == "failed" {
+							r.uploadMu.Lock()
+							r.uploadErrors = append(r.uploadErrors, fmt.Sprintf("⚠️ Failed to upload file %s to Telegram: %s", res.FileName, res.Error))
+							r.uploadMu.Unlock()
+						}
 					}
-				}(filePath, caption)
+				}(items)
 			}
 		}
 		r.requestThrottledEditLocked(ctx)
@@ -263,11 +287,25 @@ func (r *TurnRunner) handleHITLPromptLocked(ctx context.Context, hitl *gateway.H
 }
 
 func (r *TurnRunner) finalizeTurnLocked(ctx context.Context, metrics *gateway.TurnMetrics) {
+	// Ensure any fallback background document uploads complete before sending final answer.
+	r.mu.Unlock()
+	r.uploadWg.Wait()
+	r.mu.Lock()
+
 	if r.statusMsgID != 0 {
 		_ = r.client.EditMessageText(ctx, r.chatID, r.statusMsgID, "✔ <b>Turn completed successfully.</b>")
 	}
 
 	finalAnswer := r.answerBuffer.String()
+	r.uploadMu.Lock()
+	if len(r.uploadErrors) > 0 {
+		if strings.TrimSpace(finalAnswer) != "" {
+			finalAnswer += "\n\n"
+		}
+		finalAnswer += strings.Join(r.uploadErrors, "\n")
+	}
+	r.uploadMu.Unlock()
+
 	if strings.TrimSpace(finalAnswer) == "" {
 		finalAnswer = "Turn completed successfully."
 	}
@@ -297,16 +335,16 @@ func (r *TurnRunner) deliverAsDocumentLocked(ctx context.Context, rawContent str
 		defer os.RemoveAll(tmpDir)
 		docPath := filepath.Join(tmpDir, "assistant_response.md")
 		if err := os.WriteFile(docPath, []byte(rawContent), 0644); err == nil {
-			summaryMsg := fmt.Sprintf("📄 <b>Complete Response Delivered as Document</b>\n\nThe response exceeds standard message limits (<i>%d characters</i>). Complete formatted output is attached below.", len(rawContent))
-			if metrics != nil {
-				footer := FormatMetricsHTML(metrics)
-				if footer != "" {
-					summaryMsg += "\n\n" + footer
-				}
-			}
-			_, _ = r.client.SendMessage(ctx, r.chatID, summaryMsg)
 			_ = r.client.SendChatAction(ctx, r.chatID, "upload_document")
-			if err := r.client.SendDocument(ctx, r.chatID, docPath, "📄 Complete Assistant Response"); err == nil {
+			if _, err := r.client.SendDocumentWithConfirmation(ctx, r.chatID, docPath, "📄 Complete Assistant Response"); err == nil {
+				summaryMsg := fmt.Sprintf("📄 <b>Complete Response Delivered as Document</b>\n\nThe response exceeds standard message limits (<i>%d characters</i>). Complete formatted output is attached above.", len(rawContent))
+				if metrics != nil {
+					footer := FormatMetricsHTML(metrics)
+					if footer != "" {
+						summaryMsg += "\n\n" + footer
+					}
+				}
+				_, _ = r.client.SendMessage(ctx, r.chatID, summaryMsg)
 				return
 			}
 		}
@@ -337,27 +375,4 @@ func (r *TurnRunner) sendErrorMessageLocked(ctx context.Context, errMsg string) 
 	} else {
 		_, _ = r.client.SendMessage(ctx, r.chatID, msg)
 	}
-}
-
-func extractShareFileTarget(res *gateway.ToolResultInfo) (string, string) {
-	if res == nil {
-		return "", ""
-	}
-	filePath := res.ArtifactPath
-	caption := ""
-
-	if res.Output != "" {
-		var payload struct {
-			FilePath string `json:"path"`
-			Caption  string `json:"caption"`
-		}
-		if err := json.Unmarshal([]byte(res.Output), &payload); err == nil {
-			if payload.FilePath != "" {
-				filePath = payload.FilePath
-			}
-			caption = payload.Caption
-		}
-	}
-
-	return filePath, caption
 }

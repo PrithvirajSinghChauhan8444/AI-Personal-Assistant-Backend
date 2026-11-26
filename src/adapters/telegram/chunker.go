@@ -44,17 +44,27 @@ func ChunkTelegramHTML(htmlText string, maxLen int) []string {
 			break
 		}
 
+		// Build reopening tags from open tags carried over from previous chunk
+		var reopeningTags strings.Builder
+		for _, entry := range tagStack {
+			reopeningTags.WriteString(entry.openTag)
+		}
+		reopenLen := reopeningTags.Len()
+
 		// Reserve safety budget for closing tags (up to ~100 bytes)
 		closingBudget := 0
 		for _, t := range tagStack {
 			closingBudget += len(t.name) + 3 // "</" + name + ">"
 		}
-		if closingBudget < 100 {
-			closingBudget = 100
+		if closingBudget < 60 {
+			closingBudget = 60
 		}
-		effectiveMax := maxLen - closingBudget
-		if effectiveMax < 200 {
-			effectiveMax = maxLen - 20
+		effectiveMax := maxLen - reopenLen - closingBudget
+		if effectiveMax < 50 {
+			effectiveMax = maxLen - reopenLen - 20
+		}
+		if effectiveMax < 20 {
+			effectiveMax = 20
 		}
 
 		if len(remaining) <= effectiveMax && len(tagStack) == 0 {
@@ -66,8 +76,24 @@ func ChunkTelegramHTML(htmlText string, maxLen int) []string {
 		splitPoint, newStack := findSafeSplitPoint(remaining, effectiveMax, tagStack)
 
 		// Ensure splitPoint is at a valid UTF-8 rune boundary
-		for splitPoint > 0 && !utf8.RuneStart(remaining[splitPoint]) {
-			splitPoint--
+		if splitPoint < len(remaining) {
+			for splitPoint > 0 && !utf8.RuneStart(remaining[splitPoint]) {
+				splitPoint--
+			}
+		}
+
+		// Ensure strictly positive forward progress
+		if splitPoint <= 0 {
+			if len(remaining) <= effectiveMax {
+				splitPoint = len(remaining)
+			} else {
+				// Advance by at least one full rune past 0
+				_, rLen := utf8.DecodeRuneInString(remaining)
+				if rLen <= 0 {
+					rLen = 1
+				}
+				splitPoint = rLen
+			}
 		}
 
 		chunkText := strings.TrimRight(remaining[:splitPoint], " \t")
@@ -77,23 +103,14 @@ func ChunkTelegramHTML(htmlText string, maxLen int) []string {
 		for j := len(newStack) - 1; j >= 0; j-- {
 			closingTags.WriteString("</" + newStack[j].name + ">")
 		}
-		completeChunk := chunkText + closingTags.String()
+
+		completeChunk := reopeningTags.String() + chunkText + closingTags.String()
 		if strings.TrimSpace(completeChunk) != "" {
 			chunks = append(chunks, completeChunk)
 		}
 
-		// Build reopening tags for the next chunk in forward order
-		var reopeningTags strings.Builder
-		for _, entry := range newStack {
-			reopeningTags.WriteString(entry.openTag)
-		}
-
-		// Prepare remaining text
-		tail := strings.TrimLeft(remaining[splitPoint:], " \t\n")
-		if tail == "" {
-			break
-		}
-		remaining = reopeningTags.String() + tail
+		// Advance remaining strictly by splitPoint
+		remaining = strings.TrimLeft(remaining[splitPoint:], " \t\n")
 		tagStack = newStack
 	}
 
@@ -104,12 +121,46 @@ func ChunkTelegramHTML(htmlText string, maxLen int) []string {
 }
 
 func findSafeSplitPoint(text string, maxLen int, currentStack []openTagEntry) (int, []openTagEntry) {
-	if maxLen >= len(text) {
-		return len(text), currentStack
-	}
-
 	stack := make([]openTagEntry, len(currentStack))
 	copy(stack, currentStack)
+
+	if maxLen >= len(text) {
+		// Scan entire text to accurately calculate final open/closed tags
+		i := 0
+		for i < len(text) {
+			if text[i] == '<' {
+				if strings.HasPrefix(text[i:], "</") {
+					closeMatch := htmlCloseTagReg.FindStringSubmatch(text[i:])
+					if len(closeMatch) > 1 {
+						tagName := strings.ToLower(closeMatch[1])
+						for idx := len(stack) - 1; idx >= 0; idx-- {
+							if stack[idx].name == tagName {
+								stack = append(stack[:idx], stack[idx+1:]...)
+								break
+							}
+						}
+						i += len(closeMatch[0])
+						continue
+					}
+				} else {
+					openMatch := htmlOpenTagReg.FindStringSubmatch(text[i:])
+					if len(openMatch) > 1 {
+						tagName := strings.ToLower(openMatch[1])
+						stack = append(stack, openTagEntry{name: tagName, openTag: openMatch[0]})
+						i += len(openMatch[0])
+						continue
+					}
+				}
+			}
+			_, runeLen := utf8.DecodeRuneInString(text[i:])
+			if runeLen > 0 {
+				i += runeLen
+			} else {
+				i++
+			}
+		}
+		return len(text), stack
+	}
 
 	type checkpoint struct {
 		pos   int

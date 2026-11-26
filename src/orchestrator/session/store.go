@@ -17,6 +17,9 @@ type Store interface {
 	// GetSessionHistory retrieves up to `limit` chronologically ordered messages for the session.
 	GetSessionHistory(ctx context.Context, sessionID string, limit int) ([]ChatMessage, error)
 
+	// GetLatestSessionForUser retrieves the most recently updated session for a given user and channel.
+	GetLatestSessionForUser(ctx context.Context, userID string, channel gateway.ClientType) (*Session, error)
+
 	// SaveCheckpoint records a suspended turn awaiting human-in-the-loop approval.
 	SaveCheckpoint(ctx context.Context, cp Checkpoint) error
 

@@ -190,7 +190,7 @@ func (s *SQLiteStore) AppendMessage(ctx context.Context, msg ChatMessage) error 
 	return nil
 }
 
-// GetSessionHistory retrieves recent conversation messages up to the requested limit.
+// GetSessionHistory retrieves recent conversation messages up to the requested limit in chronological order.
 func (s *SQLiteStore) GetSessionHistory(ctx context.Context, sessionID string, limit int) ([]ChatMessage, error) {
 	if sessionID == "" {
 		return nil, ErrEmptySessionID
@@ -200,11 +200,15 @@ func (s *SQLiteStore) GetSessionHistory(ctx context.Context, sessionID string, l
 	}
 
 	query := `
-	SELECT id, session_id, turn_id, role, agent_name, content, COALESCE(tool_calls_json, ''), created_at
-	FROM messages
-	WHERE session_id = ?
-	ORDER BY id ASC
-	LIMIT ?;
+	SELECT id, session_id, turn_id, role, agent_name, content, tool_calls_json, created_at
+	FROM (
+		SELECT id, session_id, turn_id, role, agent_name, content, COALESCE(tool_calls_json, '') AS tool_calls_json, created_at
+		FROM messages
+		WHERE session_id = ?
+		ORDER BY id DESC
+		LIMIT ?
+	) sub
+	ORDER BY id ASC;
 	`
 
 	rows, err := s.db.QueryContext(ctx, query, sessionID, limit)
@@ -236,6 +240,39 @@ func (s *SQLiteStore) GetSessionHistory(ctx context.Context, sessionID string, l
 	}
 
 	return history, nil
+}
+
+// GetLatestSessionForUser retrieves the most recently updated session for a given user and channel.
+func (s *SQLiteStore) GetLatestSessionForUser(ctx context.Context, userID string, channel gateway.ClientType) (*Session, error) {
+	if userID == "" {
+		return nil, fmt.Errorf("user ID cannot be empty")
+	}
+
+	query := `
+	SELECT session_id, user_id, channel, created_at, updated_at
+	FROM sessions
+	WHERE user_id = ? AND channel = ?
+	ORDER BY updated_at DESC
+	LIMIT 1;
+	`
+
+	var sess Session
+	var chStr string
+	err := s.db.QueryRowContext(ctx, query, userID, string(channel)).Scan(
+		&sess.SessionID,
+		&sess.UserID,
+		&chStr,
+		&sess.CreatedAt,
+		&sess.UpdatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get latest session for user %q: %w", userID, err)
+	}
+	sess.Channel = gateway.ClientType(chStr)
+	return &sess, nil
 }
 
 // SaveCheckpoint saves or updates a paused HITL checkpoint.

@@ -37,6 +37,7 @@ The `telegram` package provides a production-grade Telegram Bot integration for 
 * **`formatter.go`**: Message splitting under character limits (preserving ```` ``` ```` code fences), status rendering, HITL approval prompt building, and metrics formatting.
 * **`session.go`**: `SessionManager` managing per-chat sessions, HITL pending states, and authorization whitelisting.
 * **`turn_runner.go`**: Manages execution turn lifecycle, typing heartbeat actions, throttled progress updates, and answer delivery.
+* **`auth.go`**: Session-scoped Google Workspace OAuth delivery handler, transmitting live login links and inline buttons directly to Telegram.
 * **`service.go`**: Long-polling background daemon routing inbound updates, interactive commands, and callback queries.
 * **`adapter.go`**: Observer implementation implementing `gateway.ExecutionObserver`.
 * **`env.go`**: Environment and `.env` configuration loader.
@@ -73,9 +74,10 @@ go run cmd/telegram/main.go
 
 ## Commands & Interaction
 
-* **Any text**: Submits an interactive turn to the assistant with live status progress and typing feedback. If you ask to send or share a file (e.g., *"Send me the financial report from last week"*), the assistant locates it and dispatches it directly to this chat.
-* **/getfile `<path>`** (or **/sendfile**): Dispatches a file from your host machine directly to this Telegram chat with zero LLM inference overhead. Supports home paths (e.g. `~/Documents/file.pdf`), relative paths, and absolute paths.
+* **Any text**: Submits an interactive turn to the assistant with live status progress and typing feedback. If you ask to send or share single files, multiple specific files, or entire directories (e.g., *"Send me the reports folder"* or *"Send invoice.pdf and notes.txt"*), the assistant locates/packages them and confirms Telegram delivery.
+* **/getfile `[--files] <path...>`** (or **/sendfile**): Dispatches single files, multiple specific files, glob patterns, or entire directories from your host machine directly to this Telegram chat with zero LLM inference overhead and delivery confirmation. Directories are packaged as `.zip` archives by default (pass `--files` to send files individually). Supports home paths (`~/Documents/...`), quoted paths with spaces, relative paths, and absolute paths.
 * **/start**: Displays welcome message and available commands.
+* **/login `[account]`** (or **/auth**): Initiates Google Workspace OAuth flow and delivers the authorization login link with an interactive one-click button directly to this Telegram chat.
 * **/help**: Shows operational guidance.
 * **/reset** or **/clear**: Clears current conversation context and creates a fresh session.
 * **/status**: Queries live phase, active agent, and subtask status from Gateway.
