@@ -75,3 +75,11 @@ coverage.xml
 # Workbench
 workbench/ui/node_modules/
 workspace/workbench/
+
+# Frontend & tooling
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+.impeccable/
+.gemini/
