@@ -1,0 +1,267 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/figtree-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/figtree-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@theme {
+  --font-sans: "Figtree", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: #f4f5f7;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f8f9fb;
+  --color-surface-muted: #f0f2f5;
+  --color-surface-card-slate: #dfe3ea;
+
+  --color-ink: #12151c;
+  --color-ink-secondary: #545b68;
+  --color-ink-muted: #767d8a;
+
+  --color-border: #e5e8ee;
+  --color-border-strong: #d3d8e2;
+
+  --color-obsidian: #14171f;
+  --color-obsidian-hover: #212633;
+
+  --color-iris: #6d63e6;
+  --color-iris-soft: #eeecfc;
+  --color-amber-soft: #fef3dc;
+  --color-amber-ink: #9a5d07;
+  --color-emerald-soft: #e6f6ee;
+  --color-emerald-ink: #116b45;
+  --color-rose-soft: #fdeceb;
+  --color-rose-ink: #a62626;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    caret-color: var(--color-obsidian);
+  }
+
+  ::selection {
+    background-color: #e6e3fc;
+    color: #12151c;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-iris);
+    outline-offset: 2px;
+  }
+}
+
+/* Refined, subtle scrollbar aligned with the porcelain palette */
+.me2-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #d6dbe4 transparent;
+}
+
+.me2-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.me2-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.me2-scroll::-webkit-scrollbar-thumb {
+  background-color: #d6dbe4;
+  border-radius: 9999px;
+}
+
+.me2-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #b7bfce;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+   Me2 Motion System (Operate mode: 150-260ms, GPU-composited, state-driven)
+   ============================================================================ */
+
+@keyframes me2-view-enter {
+  from {
+    opacity: 0.82;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes me2-message-enter {
+  from {
+    opacity: 0.78;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes me2-popover-enter {
+  from {
+    opacity: 0.65;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes me2-drawer-left {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes me2-drawer-right {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes me2-backdrop-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes me2-emblem-enter {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) rotate(-6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.me2-animate-view {
+  animation: me2-view-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.me2-animate-stagger {
+  animation: me2-view-enter 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.me2-animate-message {
+  animation: me2-message-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.me2-animate-popover {
+  animation: me2-popover-enter 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.me2-animate-drawer-left {
+  animation: me2-drawer-left 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.me2-animate-drawer-right {
+  animation: me2-drawer-right 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.me2-animate-backdrop {
+  animation: me2-backdrop-fade 180ms ease-out both;
+}
+
+.me2-animate-emblem {
+  animation: me2-emblem-enter 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.me2-animate-emblem:hover {
+  transform: scale(1.04) rotate(4deg);
+}
+
+@keyframes me2-reduced-fade {
+  from {
+    opacity: 0.9;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .me2-animate-view,
+  .me2-animate-stagger,
+  .me2-animate-message,
+  .me2-animate-popover,
+  .me2-animate-drawer-left,
+  .me2-animate-drawer-right {
+    animation: me2-reduced-fade 120ms ease-out both;
+  }
+
+  .me2-animate-emblem {
+    animation: me2-reduced-fade 120ms ease-out both;
+    transition: none;
+  }
+
+  .me2-animate-emblem:hover {
+    transform: none;
+  }
+}
