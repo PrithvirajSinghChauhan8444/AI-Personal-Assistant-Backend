@@ -9,13 +9,29 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"assistant/src/bootstrap"
-	"assistant/src/gateway"
 	"assistant/src/adapters/telegram"
+	"assistant/src/bootstrap"
 	"assistant/src/orchestrator/manifest"
 )
 
 func main() {
+	sysCfg := parseTelegramStackConfig()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx, sysCfg); err != nil {
+		fmt.Fprintf(os.Stderr, "Fatal: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+type telegramRuntimeConfig struct {
+	sysCfg   bootstrap.Config
+	liveLogs bool
+}
+
+func parseTelegramStackConfig() telegramRuntimeConfig {
 	sysCfg := bootstrap.LoadConfig(filepath.Join("config", "system.json"))
 
 	workspaceDir := flag.String("workspace", sysCfg.WorkspaceDir, "Path to agent workspace directory")
@@ -32,88 +48,36 @@ func main() {
 	sysCfg.Standalone = *standalone
 	sysCfg.EnableMailWatcher = *watchMail
 
-	ctx := context.Background()
+	return telegramRuntimeConfig{
+		sysCfg:   sysCfg,
+		liveLogs: *liveLogs,
+	}
+}
 
-	// Ensure agents registry is synchronized
+func run(ctx context.Context, cfg telegramRuntimeConfig) error {
 	_ = manifest.SyncControlRegistry(filepath.Join("config", "agents.json"), "src/agents")
 
-	// Build unified production stack
-	stack, cleanup, err := bootstrap.BuildStack(ctx, sysCfg)
+	stack, stackCleanup, err := bootstrap.BuildStack(ctx, cfg.sysCfg)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Fatal: failed to initialize system stack: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("failed to initialize system stack: %w", err)
 	}
-	defer cleanup()
 
-	// Always persist chronological session event logs to disk
 	sessionLogsDir := filepath.Join("workspace", "logs", "sessions")
-	sessionFileLogger, err := gateway.NewSessionFileLogger(sessionLogsDir)
-	if err == nil {
-		_ = stack.Gateway.RegisterObserver("session-file-logger", sessionFileLogger)
-		defer sessionFileLogger.Close()
-	}
+	closeLogs := bootstrap.AttachSessionLoggers(stack.Gateway, sessionLogsDir, cfg.liveLogs, os.Stdout)
 
-	// Live terminal streaming logs if requested via flag
-	if *liveLogs {
-		termLogger := gateway.NewTerminalLogger(os.Stdout)
-		_ = stack.Gateway.RegisterObserver("terminal-live-logger", termLogger)
-		fmt.Println("📡 Live server terminal logging enabled.")
+	fullCleanup := func() {
+		closeLogs()
+		stackCleanup()
 	}
+	defer fullCleanup()
 
-	tgCfg := telegram.LoadConfigFromEnv()
-	if tgCfg.Token == "" {
-		fmt.Fprintln(os.Stderr, "❌ Error: TELEGRAM_BOT_TOKEN is not configured in your environment or .env file.")
-		fmt.Fprintln(os.Stderr, "\n📋 How to configure Telegram Remote Access:")
-		fmt.Fprintln(os.Stderr, "  1. Open Telegram and search for @BotFather to create a bot and get a token.")
-		fmt.Fprintln(os.Stderr, "  2. Find your numeric Telegram User ID using @userinfobot.")
-		fmt.Fprintln(os.Stderr, "  3. Add them to your .env file:")
-		fmt.Fprintln(os.Stderr, "       TELEGRAM_BOT_TOKEN=\"your_token_here\"")
-		fmt.Fprintln(os.Stderr, "       TELEGRAM_ALLOWED_USER_IDS=\"your_numeric_user_id\"")
-		fmt.Fprintln(os.Stderr)
-		os.Exit(1)
-	}
-
-	tgCfg.Client = telegram.NewHTTPBotClient(tgCfg.Token, nil)
-	if tgCfg.APIURL != "" {
-		if hc, ok := tgCfg.Client.(*telegram.HTTPBotClient); ok {
-			hc.SetBaseURL(tgCfg.APIURL)
-		}
-	}
-	tgCfg.Gateway = stack.Gateway
-
-	// Configure remote process restarter for hot reload from Telegram
-	tgCfg.Restarter = telegram.NewProcessRestarter(telegram.ProcessRestarterConfig{
+	return telegram.RunGateway(ctx, telegram.GatewayOptions{
+		Gateway:       stack.Gateway,
+		Store:         stack.Store,
+		ConfigDir:     "config",
 		TargetBinary:  filepath.Join("bin", "telegram"),
 		SourcePackage: "cmd/telegram/main.go",
-		WorkingDir:    ".",
-		StateFilePath: filepath.Join("workspace", "logs", "restart_state.json"),
-		Cleanup: func() {
-			if sessionFileLogger != nil {
-				sessionFileLogger.Close()
-			}
-			cleanup()
-		},
+		BannerTitle:   "Telegram Remote Gateway",
+		Cleanup:       fullCleanup,
 	})
-
-	botService, err := telegram.NewBotService(tgCfg)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Fatal: failed to initialize Telegram bot service: %v\n", err)
-		os.Exit(1)
-	}
-
-	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	if err := botService.Start(sigCtx); err != nil {
-		fmt.Fprintf(os.Stderr, "Fatal: failed to start Telegram bot service: %v\n", err)
-		os.Exit(1)
-	}
-
-	fmt.Println("🚀 Telegram Remote Gateway is running and listening for messages.")
-	fmt.Printf("🔒 Security Filter: %d authorized User ID(s) configured.\n", len(tgCfg.AllowedUserIDs))
-	fmt.Println("Press Ctrl+C to terminate.")
-
-	<-sigCtx.Done()
-	fmt.Println("\n👋 Stopping Telegram Gateway gracefully...")
-	botService.Stop()
 }
