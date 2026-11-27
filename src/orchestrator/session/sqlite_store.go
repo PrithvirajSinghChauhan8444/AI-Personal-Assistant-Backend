@@ -20,6 +20,10 @@ var (
 	ErrCheckpointNotFound = errors.New("checkpoint not found")
 	// ErrEmptySessionID is returned when an invalid empty session identifier is provided.
 	ErrEmptySessionID = errors.New("session id cannot be empty")
+	// ErrSessionNotFound is returned when a requested session does not exist.
+	ErrSessionNotFound = errors.New("session not found")
+	// ErrInvalidSessionTitle is returned when an invalid or empty session title is supplied.
+	ErrInvalidSessionTitle = errors.New("session title cannot be empty")
 )
 
 // SQLiteStore implements the Store interface backed by a local SQLite file.
@@ -74,6 +78,14 @@ func (s *SQLiteStore) initializePragmasAndSchema() error {
 		session_id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,
 		channel TEXT NOT NULL,
+		title TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL DEFAULT 'active',
+		active_agent TEXT NOT NULL DEFAULT '',
+		summary TEXT NOT NULL DEFAULT '',
+		summary_up_to_id INTEGER NOT NULL DEFAULT 0,
+		last_turn_id TEXT NOT NULL DEFAULT '',
+		working_state_json TEXT NOT NULL DEFAULT '',
+		message_count INTEGER NOT NULL DEFAULT 0,
 		created_at TIMESTAMP NOT NULL,
 		updated_at TIMESTAMP NOT NULL
 	);
@@ -122,7 +134,83 @@ func (s *SQLiteStore) initializePragmasAndSchema() error {
 		return fmt.Errorf("failed to initialize sqlite schema: %w", err)
 	}
 
+	if err := s.ensureSessionColumns(); err != nil {
+		return err
+	}
+
+	_, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_sessions_user_updated ON sessions(user_id, channel, status, updated_at DESC);`)
+	if err != nil {
+		return fmt.Errorf("failed to create sessions index: %w", err)
+	}
 	return nil
+}
+
+func (s *SQLiteStore) ensureSessionColumns() error {
+	existing, err := s.getTableColumns("sessions")
+	if err != nil {
+		return err
+	}
+
+	requiredColumns := []struct {
+		name string
+		ddl  string
+	}{
+		{"title", "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''"},
+		{"status", "ALTER TABLE sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'active'"},
+		{"active_agent", "ALTER TABLE sessions ADD COLUMN active_agent TEXT NOT NULL DEFAULT ''"},
+		{"summary", "ALTER TABLE sessions ADD COLUMN summary TEXT NOT NULL DEFAULT ''"},
+		{"summary_up_to_id", "ALTER TABLE sessions ADD COLUMN summary_up_to_id INTEGER NOT NULL DEFAULT 0"},
+		{"last_turn_id", "ALTER TABLE sessions ADD COLUMN last_turn_id TEXT NOT NULL DEFAULT ''"},
+		{"working_state_json", "ALTER TABLE sessions ADD COLUMN working_state_json TEXT NOT NULL DEFAULT ''"},
+		{"message_count", "ALTER TABLE sessions ADD COLUMN message_count INTEGER NOT NULL DEFAULT 0"},
+	}
+
+	addedMsgCount := false
+	for _, col := range requiredColumns {
+		if existing[col.name] {
+			continue
+		}
+		if _, err := s.db.Exec(col.ddl); err != nil {
+			return fmt.Errorf("failed to migrate sessions.%s: %w", col.name, err)
+		}
+		if col.name == "message_count" {
+			addedMsgCount = true
+		}
+	}
+
+	if addedMsgCount {
+		_, err := s.db.Exec(`
+			UPDATE sessions
+			SET message_count = (
+				SELECT COUNT(*) FROM messages WHERE messages.session_id = sessions.session_id
+			)
+		`)
+		if err != nil {
+			return fmt.Errorf("failed to backfill sessions.message_count: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *SQLiteStore) getTableColumns(table string) (map[string]bool, error) {
+	rows, err := s.db.Query(fmt.Sprintf("PRAGMA table_info(%s);", table))
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect %s columns: %w", table, err)
+	}
+	defer rows.Close()
+
+	cols := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return nil, fmt.Errorf("failed to scan %s pragma info: %w", table, err)
+		}
+		cols[name] = true
+	}
+	return cols, rows.Err()
 }
 
 // GetOrCreateSession retrieves an existing session or creates a new one if missing.
@@ -140,29 +228,25 @@ func (s *SQLiteStore) GetOrCreateSession(ctx context.Context, sessionID, userID 
 	now := time.Now().UTC()
 
 	query := `
-	INSERT INTO sessions (session_id, user_id, channel, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?)
+	INSERT INTO sessions (
+		session_id, user_id, channel, title, status, active_agent,
+		summary, summary_up_to_id, last_turn_id, working_state_json, message_count,
+		created_at, updated_at
+	)
+	VALUES (?, ?, ?, '', 'active', '', '', 0, '', '', 0, ?, ?)
 	ON CONFLICT(session_id) DO UPDATE SET updated_at = excluded.updated_at
-	RETURNING session_id, user_id, channel, created_at, updated_at;
+	RETURNING ` + sessionSelectColumns + `;
 	`
 
-	var sess Session
-	var chStr string
-	err := s.db.QueryRowContext(ctx, query, sessionID, userID, string(channel), now, now).Scan(
-		&sess.SessionID,
-		&sess.UserID,
-		&chStr,
-		&sess.CreatedAt,
-		&sess.UpdatedAt,
-	)
+	row := s.db.QueryRowContext(ctx, query, sessionID, userID, string(channel), now, now)
+	sess, err := scanSession(row)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get or create session %q: %w", sessionID, err)
 	}
-	sess.Channel = gateway.ClientType(chStr)
-	return &sess, nil
+	return sess, nil
 }
 
-// AppendMessage records a single chat message into SQLite.
+// AppendMessage records a single chat message into SQLite and updates session activity metadata.
 func (s *SQLiteStore) AppendMessage(ctx context.Context, msg ChatMessage) error {
 	if msg.SessionID == "" {
 		return ErrEmptySessionID
@@ -171,11 +255,17 @@ func (s *SQLiteStore) AppendMessage(ctx context.Context, msg ChatMessage) error 
 		msg.CreatedAt = time.Now().UTC()
 	}
 
-	query := `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin append message tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	insertQuery := `
 	INSERT INTO messages (session_id, turn_id, role, agent_name, content, tool_calls_json, created_at)
 	VALUES (?, ?, ?, ?, ?, ?, ?);
 	`
-	_, err := s.db.ExecContext(ctx, query,
+	if _, err := tx.ExecContext(ctx, insertQuery,
 		msg.SessionID,
 		msg.TurnID,
 		msg.Role,
@@ -183,11 +273,21 @@ func (s *SQLiteStore) AppendMessage(ctx context.Context, msg ChatMessage) error 
 		msg.Content,
 		msg.ToolCallsJSON,
 		msg.CreatedAt,
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("failed to append message to session %q: %w", msg.SessionID, err)
 	}
-	return nil
+
+	updateQuery := `
+	UPDATE sessions
+	SET message_count = message_count + 1,
+	    updated_at = ?
+	WHERE session_id = ?;
+	`
+	if _, err := tx.ExecContext(ctx, updateQuery, time.Now().UTC(), msg.SessionID); err != nil {
+		return fmt.Errorf("failed to update session count for %q: %w", msg.SessionID, err)
+	}
+
+	return tx.Commit()
 }
 
 // GetSessionHistory retrieves recent conversation messages up to the requested limit in chronological order.
@@ -242,37 +342,29 @@ func (s *SQLiteStore) GetSessionHistory(ctx context.Context, sessionID string, l
 	return history, nil
 }
 
-// GetLatestSessionForUser retrieves the most recently updated session for a given user and channel.
+// GetLatestSessionForUser retrieves the most recently updated non-archived session for a given user and channel.
 func (s *SQLiteStore) GetLatestSessionForUser(ctx context.Context, userID string, channel gateway.ClientType) (*Session, error) {
 	if userID == "" {
 		return nil, fmt.Errorf("user ID cannot be empty")
 	}
 
 	query := `
-	SELECT session_id, user_id, channel, created_at, updated_at
+	SELECT ` + sessionSelectColumns + `
 	FROM sessions
-	WHERE user_id = ? AND channel = ?
+	WHERE user_id = ? AND channel = ? AND status != ?
 	ORDER BY updated_at DESC
 	LIMIT 1;
 	`
 
-	var sess Session
-	var chStr string
-	err := s.db.QueryRowContext(ctx, query, userID, string(channel)).Scan(
-		&sess.SessionID,
-		&sess.UserID,
-		&chStr,
-		&sess.CreatedAt,
-		&sess.UpdatedAt,
-	)
+	row := s.db.QueryRowContext(ctx, query, userID, string(channel), string(SessionStatusArchived))
+	sess, err := scanSession(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to get latest session for user %q: %w", userID, err)
 	}
-	sess.Channel = gateway.ClientType(chStr)
-	return &sess, nil
+	return sess, nil
 }
 
 // SaveCheckpoint saves or updates a paused HITL checkpoint.

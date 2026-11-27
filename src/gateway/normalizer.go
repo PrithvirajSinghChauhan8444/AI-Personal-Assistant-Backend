@@ -80,6 +80,7 @@ var validAgents = []string{
 	"research",
 	"productivity",
 	"memory",
+	"curiosity",
 	"manager",
 }
 
@@ -295,7 +296,7 @@ func validateDirectTarget(existing string) (string, error) {
 	if !slices.Contains(validAgents, trimmed) {
 		return "", &GatewayError{
 			Code:    "ERR_UNKNOWN_AGENT",
-			Message: fmt.Sprintf("Target agent '%s' is not recognized. Valid agents: system, browser, research, productivity, memory.", trimmed),
+			Message: fmt.Sprintf("Target agent '%s' is not recognized. Valid agents: %s.", trimmed, strings.Join(validAgents, ", ")),
 		}
 	}
 	return trimmed, nil
@@ -359,7 +360,7 @@ func validateAgentToken(token string) (string, error) {
 	if !slices.Contains(validAgents, agentName) {
 		return "", &GatewayError{
 			Code:    "ERR_UNKNOWN_AGENT",
-			Message: fmt.Sprintf("Agent '@%s' is not recognized. Valid agents: system, browser, research, productivity, memory.", agentName),
+			Message: fmt.Sprintf("Agent '@%s' is not recognized. Valid agents: %s.", agentName, strings.Join(validAgents, ", ")),
 		}
 	}
 

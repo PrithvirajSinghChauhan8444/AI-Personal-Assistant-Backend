@@ -29,6 +29,7 @@ type Gateway struct {
 	activeSession string
 	queue         *PriorityTurnQueue
 	activeAgents  map[string]string // sessionID -> activeAgent
+	switchHooks   map[string]SessionSwitchHook
 	modelService  *genai.ModelService
 }
 
@@ -41,6 +42,7 @@ func NewGateway(handler TurnHandler) (*Gateway, error) {
 		handler:      handler,
 		hub:          NewObserverHub(),
 		activeAgents: make(map[string]string),
+		switchHooks:  make(map[string]SessionSwitchHook),
 		modelService: genai.NewModelService(""),
 	}
 	gw.queue = NewPriorityTurnQueue(gw.runTurnPipeline)
@@ -65,21 +67,55 @@ func (g *Gateway) GetActiveSession() string {
 // SetActiveAgent sets the active default agent targeting for a specific session.
 // Pass "auto", "manager", or "" to reset to orchestrator automatic planning.
 func (g *Gateway) SetActiveAgent(sessionID, agentID string) error {
+	cleanID, err := normalizeAgentTarget(agentID)
+	if err != nil {
+		return err
+	}
+
+	g.setCachedActiveAgent(sessionID, cleanID)
+	g.persistActiveAgent(sessionID, cleanID)
+	return nil
+}
+
+func normalizeAgentTarget(agentID string) (string, error) {
 	cleanID := strings.ToLower(strings.TrimSpace(agentID))
+	if cleanID == "auto" || cleanID == "manager" || cleanID == "none" || cleanID == "" {
+		return "", nil
+	}
+	if !slices.Contains(validAgents, cleanID) {
+		return "", fmt.Errorf("unknown agent %q. Valid agents: %s", agentID, strings.Join(validAgents, ", "))
+	}
+	return cleanID, nil
+}
+
+func (g *Gateway) setCachedActiveAgent(sessionID, cleanID string) {
+	if sessionID == "" {
+		return
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-
-	if cleanID == "auto" || cleanID == "manager" || cleanID == "none" || cleanID == "" {
+	if cleanID == "" {
 		delete(g.activeAgents, sessionID)
-		return nil
+		return
 	}
-
-	if !slices.Contains(validAgents, cleanID) {
-		return fmt.Errorf("unknown agent %q. Valid agents: %s", agentID, strings.Join(validAgents, ", "))
-	}
-
 	g.activeAgents[sessionID] = cleanID
-	return nil
+}
+
+func (g *Gateway) persistActiveAgent(sessionID, cleanID string) {
+	if sessionID == "" {
+		return
+	}
+	sp, ok := g.sessionProvider()
+	if !ok {
+		return
+	}
+	stored := cleanID
+	if stored == "" {
+		stored = "auto"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _ = sp.SaveSessionState(ctx, sessionID, SessionStateUpdate{ActiveAgent: &stored})
 }
 
 // GetActiveAgent returns the current active agent targeted for a session, or "auto" if unconfigured.

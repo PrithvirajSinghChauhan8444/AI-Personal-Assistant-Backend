@@ -73,6 +73,7 @@ func (h *Host) ExecuteTurn(
 	if err != nil {
 		return fmt.Errorf("session store failed: %w", err)
 	}
+	sess = h.prepareSessionForTurn(ctx, sess, turnID, req.Prompt)
 
 	// 2. Persist user message to SQLite
 	userMsg := session.ChatMessage{
@@ -87,10 +88,19 @@ func (h *Host) ExecuteTurn(
 		return fmt.Errorf("failed to record user message: %w", err)
 	}
 
-	// 3. Load conversation history
-	history, err := h.store.GetSessionHistory(ctx, sess.SessionID, 50)
+	// 3. Load and hydrate conversation history with preserved session context
+	if compacted, cmpErr := compactHistoryIfNeeded(ctx, h.store, sess); cmpErr == nil && compacted != nil {
+		sess = compacted
+	}
+	rawHistory, err := h.store.GetSessionHistory(ctx, sess.SessionID, defaultHistoryWindow)
 	if err != nil {
 		return fmt.Errorf("failed to load session history: %w", err)
+	}
+	hydratedHistory := buildHydratedHistory(sess, rawHistory)
+
+	targetAgent := req.TargetAgent
+	if (targetAgent == "" || targetAgent == "auto") && sess.ActiveAgent != "" && sess.ActiveAgent != "auto" {
+		targetAgent = sess.ActiveAgent
 	}
 
 	// 4. Emit session verification status event
@@ -99,7 +109,7 @@ func (h *Host) ExecuteTurn(
 		TraceID:   req.TraceID,
 		Type:      gateway.EventStatusUpdate,
 		AgentName: "Host",
-		StatusMsg: fmt.Sprintf("Session verified. Handing turn to Layer 2 Orchestrator Controller..."),
+		StatusMsg: "Session verified. Handing turn to Layer 2 Orchestrator Controller...",
 	}
 
 	// 5. Construct execution context and forward to Controller
@@ -108,10 +118,10 @@ func (h *Host) ExecuteTurn(
 		TurnID:              turnID,
 		TraceID:             req.TraceID,
 		Prompt:              req.Prompt,
-		TargetAgent:         req.TargetAgent,
+		TargetAgent:         targetAgent,
 		Trigger:             req.Trigger,
 		AllowedCapabilities: req.AllowedCapabilities,
-		History:             history,
+		History:             hydratedHistory,
 	}
 
 	assistantReply, err := h.controller.Orchestrate(ctx, turnCtx, eventCh)
@@ -119,8 +129,31 @@ func (h *Host) ExecuteTurn(
 		return err
 	}
 
-	// 6. Persist assistant response to SQLite
-	return h.persistAssistantResponse(ctx, sess.SessionID, turnID, assistantReply)
+	// 6. Persist assistant response and update preserved working context
+	if err := h.persistAssistantResponse(ctx, sess.SessionID, turnID, assistantReply); err != nil {
+		return err
+	}
+	capturePostTurnState(ctx, h.store, sess, turnID, req.Prompt, assistantReply)
+	return nil
+}
+
+func (h *Host) prepareSessionForTurn(ctx context.Context, sess *session.Session, turnID, prompt string) *session.Session {
+	if sess == nil {
+		return nil
+	}
+	patch := session.SessionPatch{LastTurnID: &turnID}
+	if sess.Title == "" && prompt != "" {
+		title := deriveSessionTitle(prompt)
+		patch.Title = &title
+	}
+	if sess.Status == session.SessionStatusPaused {
+		active := session.SessionStatusActive
+		patch.Status = &active
+	}
+	if updated, err := h.store.UpdateSession(ctx, sess.SessionID, patch); err == nil && updated != nil {
+		return updated
+	}
+	return sess
 }
 
 // RequestHITL creates a persistent checkpoint in SQLite and alerts the client.

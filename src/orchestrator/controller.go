@@ -846,6 +846,11 @@ func (c *Controller) buildTaskPrompt(t *planner.SubTask, sched *scheduler.TaskSc
 	}
 
 	prompt := t.Description
+	trimmedGoal := strings.TrimSpace(userGoal)
+	if trimmedGoal != "" && !strings.EqualFold(trimmedGoal, strings.TrimSpace(t.Description)) {
+		prompt += fmt.Sprintf("\n\nOriginal User Request: %s", trimmedGoal)
+	}
+
 	depOutputs := sched.GetDependencyOutputs(t.ID)
 	if len(depOutputs) > 0 {
 		var depContext strings.Builder

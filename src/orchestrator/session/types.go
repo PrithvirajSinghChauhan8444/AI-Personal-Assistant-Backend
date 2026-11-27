@@ -6,13 +6,63 @@ import (
 	"assistant/src/gateway"
 )
 
-// Session represents a persistent conversation thread.
+// SessionStatus represents the lifecycle state of a conversation session.
+type SessionStatus string
+
+const (
+	SessionStatusActive   SessionStatus = "active"
+	SessionStatusPaused   SessionStatus = "paused"
+	SessionStatusArchived SessionStatus = "archived"
+)
+
+// Session represents a persistent conversation thread with preserved context metadata.
 type Session struct {
-	SessionID string             `json:"session_id"`
-	UserID    string             `json:"user_id"`
-	Channel   gateway.ClientType `json:"channel"`
-	CreatedAt time.Time          `json:"created_at"`
-	UpdatedAt time.Time          `json:"updated_at"`
+	SessionID        string             `json:"session_id"`
+	UserID           string             `json:"user_id"`
+	Channel          gateway.ClientType `json:"channel"`
+	Title            string             `json:"title,omitempty"`
+	Status           SessionStatus      `json:"status"`
+	ActiveAgent      string             `json:"active_agent,omitempty"`
+	Summary          string             `json:"summary,omitempty"`
+	SummaryUpToID    int64              `json:"summary_up_to_id,omitempty"`
+	LastTurnID       string             `json:"last_turn_id,omitempty"`
+	WorkingStateJSON string             `json:"working_state_json,omitempty"`
+	MessageCount     int                `json:"message_count"`
+	CreatedAt        time.Time          `json:"created_at"`
+	UpdatedAt        time.Time          `json:"updated_at"`
+}
+
+// SessionWorkingState captures structured working context preserved across session switches.
+type SessionWorkingState struct {
+	WorkingDir      string            `json:"working_dir,omitempty"`
+	ActiveGoal      string            `json:"active_goal,omitempty"`
+	KeyDecisions    []string          `json:"key_decisions,omitempty"`
+	OpenTasks       []string          `json:"open_tasks,omitempty"`
+	RecentArtifacts []string          `json:"recent_artifacts,omitempty"`
+	Metadata        map[string]string `json:"metadata,omitempty"`
+	UpdatedAt       time.Time         `json:"updated_at,omitempty"`
+}
+
+// SessionFilter controls session listing and search queries.
+type SessionFilter struct {
+	UserID          string
+	Channel         gateway.ClientType
+	Status          SessionStatus
+	Query           string
+	IncludeArchived bool
+	Limit           int
+	Offset          int
+}
+
+// SessionPatch applies partial updates to a persisted session record.
+type SessionPatch struct {
+	Title            *string
+	Status           *SessionStatus
+	ActiveAgent      *string
+	Summary          *string
+	SummaryUpToID    *int64
+	LastTurnID       *string
+	WorkingStateJSON *string
 }
 
 // ChatMessage represents a single message recorded in the turn history.

@@ -130,11 +130,35 @@ func (pq *PriorityTurnQueue) UnregisterAutonomousConsumer(sessionID string) {
 	delete(pq.consumers, sessionID)
 }
 
-// IsBusy reports whether a turn is currently in-flight.
+// IsBusy reports whether any turn is currently in-flight.
 func (pq *PriorityTurnQueue) IsBusy() bool {
 	pq.mu.Lock()
 	defer pq.mu.Unlock()
 	return pq.activeTurn != nil
+}
+
+// IsSessionBusy reports whether the given session has an active or queued turn.
+func (pq *PriorityTurnQueue) IsSessionBusy(sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	pq.mu.Lock()
+	defer pq.mu.Unlock()
+
+	if pq.activeTurn != nil && pq.activeTurn.Request.SessionID == sessionID {
+		return true
+	}
+	for _, qt := range pq.interactive {
+		if qt.Request.SessionID == sessionID {
+			return true
+		}
+	}
+	for _, qt := range pq.autonomous {
+		if qt.Request.SessionID == sessionID {
+			return true
+		}
+	}
+	return false
 }
 
 // PendingCount returns the number of waiting interactive and autonomous turns.
