@@ -19,13 +19,16 @@ import (
 
 // GoogleAuthLoginArgs defines parameters for initiating Google authentication.
 type GoogleAuthLoginArgs struct {
-	Account string `json:"account,omitempty"`
-	Port    int    `json:"port,omitempty"`
+	Account     string `json:"account,omitempty"`
+	Port        int    `json:"port,omitempty"`
+	ForceVerify bool   `json:"force_verify,omitempty"`
 }
 
-// GoogleAuthLoginTool triggers the OAuth flow, starts the local redirect listener, and prints the URL.
+// GoogleAuthLoginTool verifies existing credentials or triggers the OAuth flow, starts the local redirect listener, and prints the URL.
 type GoogleAuthLoginTool struct {
-	configDir string
+	configDir       string
+	scriptPath      string
+	newGoogleClient func(configDir string) *GoogleClient
 }
 
 func NewGoogleAuthLoginTool(configDir string) *GoogleAuthLoginTool {
@@ -39,7 +42,7 @@ func (t *GoogleAuthLoginTool) Metadata() tools.ToolMetadata {
 	return tools.ToolMetadata{
 		Name:        "google_auth_login",
 		Category:    "workspace",
-		Description: "Initiates Google Workspace OAuth flow, starts local callback receiver, and prints the direct authorization link.",
+		Description: "Checks whether the Google Workspace account is already verified and, if not (or if force_verify is true), initiates the OAuth flow and prints the direct authorization link.",
 		ParameterSchema: `{
 			"type": "object",
 			"properties": {
@@ -51,10 +54,15 @@ func (t *GoogleAuthLoginTool) Metadata() tools.ToolMetadata {
 					"type": "integer",
 					"description": "Local callback port (default: 9915)",
 					"default": 9915
+				},
+				"force_verify": {
+					"type": "boolean",
+					"description": "If true, bypasses the existing-account verification check and forces a fresh OAuth login flow (default: false)",
+					"default": false
 				}
 			}
 		}`,
-		PromptUsageTip:     "Use google_auth_login when Google authentication or token refresh is required, or when the user asks to connect/authenticate their Google account.",
+		PromptUsageTip:     "Use google_auth_login when Google authentication or token refresh is required, or when the user asks to connect/authenticate their Google account. Checks if the account is already verified first unless force_verify=true.",
 		Risk:               tools.RiskLow,
 		RequiredCapability: "workspace:write",
 	}
@@ -76,6 +84,35 @@ func (t *GoogleAuthLoginTool) Execute(ctx context.Context, argsJSON string) (*to
 		port = 9915
 	}
 
+	// 0. Check if the account already has a valid, verified token before re-verification.
+	if !args.ForceVerify {
+		var gc *GoogleClient
+		if t.newGoogleClient != nil {
+			gc = t.newGoogleClient(t.configDir)
+		} else {
+			gc = NewGoogleClient(t.configDir)
+		}
+
+		if info, err := gc.VerifyAccount(ctx, account); err == nil && info != nil {
+			fmt.Fprintf(os.Stderr, "\n✅ Google Workspace account %q (%s) is already verified (token: %s). Skipping re-verification.\n\n",
+				account, info.Email, info.TokenPath)
+
+			output := fmt.Sprintf(
+				"Google Workspace account %q (%s) is already verified and active!\n"+
+					"Verified OAuth token found at: %s\n"+
+					"Skipped OAuth re-verification because force_verify is false.\n\n"+
+					"INSTRUCTIONS:\n"+
+					"- You MUST now immediately proceed in this turn to execute the pending user workspace request using this verified account.\n"+
+					"- If a workspace API call still fails (for example due to missing OAuth scopes) or the user explicitly wants to re-authenticate/switch accounts, call google_auth_login again with force_verify=true.",
+				account, info.Email, info.TokenPath,
+			)
+			return &tools.ToolResult{
+				Stdout:   output,
+				ExitCode: 0,
+			}, nil
+		}
+	}
+
 	// 1. Locate python binary (.venv/bin/python3 preferred)
 	pythonBin := ".venv/bin/python3"
 	if _, err := os.Stat(pythonBin); err != nil {
@@ -86,7 +123,10 @@ func (t *GoogleAuthLoginTool) Execute(ctx context.Context, argsJSON string) (*to
 		}
 	}
 
-	scriptPath := "scripts/auth_google.py"
+	scriptPath := t.scriptPath
+	if scriptPath == "" {
+		scriptPath = "scripts/auth_google.py"
+	}
 	if _, err := os.Stat(scriptPath); err != nil {
 		return &tools.ToolResult{
 			IsError:  true,
@@ -95,11 +135,13 @@ func (t *GoogleAuthLoginTool) Execute(ctx context.Context, argsJSON string) (*to
 		}, nil
 	}
 
-	// 2. Spawn python script detached in its own process group
+	// 2. Spawn python script detached in its own process group.
+	// Pass --force-verify because Go has either already failed pre-verification or force_verify=true was requested.
 	cmd := exec.Command(pythonBin, scriptPath,
 		"--account", account,
 		"--config-dir", t.configDir,
 		"--port", fmt.Sprintf("%d", port),
+		"--force-verify",
 	)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
@@ -132,7 +174,7 @@ func (t *GoogleAuthLoginTool) Execute(ctx context.Context, argsJSON string) (*to
 		captured := false
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
-			if strings.HasPrefix(line, "https://accounts.google.com/o/oauth2/") && !captured {
+			if (strings.HasPrefix(line, "https://accounts.google.com/") || strings.Contains(line, "accounts.google.com/o/oauth2")) && !captured {
 				captured = true
 				authURLChan <- line
 			}
@@ -193,6 +235,18 @@ func (t *GoogleAuthLoginTool) Execute(ctx context.Context, argsJSON string) (*to
 		"================================================================================\n\n",
 		account, tokenDest, authURL, actualPort)
 
+	// Dispatch notification to active chat session (e.g. Telegram) with the direct link and button
+	sessionID := ""
+	if execCtx, ok := tools.ExecutionContextFrom(ctx); ok {
+		sessionID = execCtx.SessionID
+	}
+	NotifyAuthRequired(ctx, sessionID, AuthNotification{
+		Account:   account,
+		AuthURL:   authURL,
+		Port:      actualPort,
+		TokenDest: tokenDest,
+	})
+
 	// 5. Wait for the OAuth local redirect receiver to complete and persist tokens
 	waitCh := make(chan error, 1)
 	go func() {
@@ -203,6 +257,7 @@ func (t *GoogleAuthLoginTool) Execute(ctx context.Context, argsJSON string) (*to
 	case err := <-waitCh:
 		<-scanDone
 		if err != nil {
+			NotifyAuthFailed(ctx, sessionID, account, err)
 			return &tools.ToolResult{
 				IsError:  true,
 				ExitCode: 1,
@@ -210,6 +265,7 @@ func (t *GoogleAuthLoginTool) Execute(ctx context.Context, argsJSON string) (*to
 			}, nil
 		}
 
+		NotifyAuthSuccess(ctx, sessionID, account)
 		fmt.Fprintf(os.Stderr, "\n✅ Google Workspace account %q authenticated successfully! Resuming task...\n\n", account)
 
 		output := fmt.Sprintf(
@@ -226,18 +282,22 @@ func (t *GoogleAuthLoginTool) Execute(ctx context.Context, argsJSON string) (*to
 
 	case <-time.After(180 * time.Second):
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		timeoutErr := fmt.Errorf("authentication timed out waiting for approval in browser (180s deadline exceeded)")
+		NotifyAuthFailed(ctx, sessionID, account, timeoutErr)
 		return &tools.ToolResult{
 			IsError:  true,
 			ExitCode: 1,
-			Stderr:   "authentication timed out waiting for approval in browser (180s deadline exceeded)",
+			Stderr:   timeoutErr.Error(),
 		}, nil
 
 	case <-ctx.Done():
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		cancelErr := fmt.Errorf("authentication cancelled: turn context cancelled")
+		NotifyAuthFailed(ctx, sessionID, account, cancelErr)
 		return &tools.ToolResult{
 			IsError:  true,
 			ExitCode: 1,
-			Stderr:   "authentication cancelled: turn context cancelled",
+			Stderr:   cancelErr.Error(),
 		}, nil
 	}
 }

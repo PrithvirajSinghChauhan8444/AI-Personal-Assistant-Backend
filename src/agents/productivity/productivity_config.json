@@ -27,7 +27,7 @@
   "tools": [
     {
       "name": "google_auth_login",
-      "description": "Initiates Google Workspace OAuth flow, starts local callback receiver, and prints the direct authorization link to terminal.",
+      "description": "Checks whether the Google Workspace account is already verified and, if not (or if force_verify is true), initiates the OAuth flow and prints the direct authorization link.",
       "risk": "LOW",
       "execution_domain": "go_native",
       "required_capability": "workspace"

@@ -16,11 +16,13 @@ import shutil
 import socket
 import sys
 import time
+import urllib.parse
 import urllib.request
 import urllib.error
 import wsgiref.simple_server
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import psutil
 from cryptography.fernet import Fernet
@@ -424,12 +426,158 @@ def persist_account_credentials(
     return primary_token_path
 
 
+def _is_token_near_expiry(token_dict: dict, margin_seconds: int = 120) -> bool:
+    """Returns True if the token has an explicit expiry within margin_seconds or in the past."""
+    expiry_str = token_dict.get("expiry")
+    if isinstance(expiry_str, str) and expiry_str.strip():
+        try:
+            normalized = expiry_str.strip().replace("Z", "+00:00")
+            exp_dt = datetime.fromisoformat(normalized)
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            return (exp_dt - datetime.now(timezone.utc)).total_seconds() <= margin_seconds
+        except Exception:
+            pass
+    expires_at = token_dict.get("expires_at")
+    if isinstance(expires_at, (int, float)) and expires_at > 0:
+        return (expires_at - time.time()) <= margin_seconds
+    return False
+
+
+def refresh_access_token(credentials_data: dict, refresh_token: str) -> Optional[str]:
+    """Exchanges a refresh_token for a fresh access_token via Google's OAuth2 token endpoint."""
+    installed = credentials_data.get("installed") or credentials_data.get("web") or {}
+    client_id = installed.get("client_id", "")
+    client_secret = installed.get("client_secret", "")
+    token_uri = installed.get("token_uri") or "https://oauth2.googleapis.com/token"
+    if not (client_id and client_secret and refresh_token):
+        return None
+
+    payload = urllib.parse.urlencode({
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "refresh_token": refresh_token,
+        "grant_type": "refresh_token",
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        token_uri,
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "AI-Personal-Assistant"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return data.get("access_token") or None
+    except Exception:
+        return None
+
+
+def _candidate_token_paths(
+    config_path: Path,
+    target_alias: Optional[str],
+    expected_email: Optional[str],
+    accounts_map: Dict[str, str],
+    preferred_alias: Optional[str],
+    is_auto: bool,
+) -> List[Path]:
+    """Returns ordered candidate token paths matching Go's loadTokenFromDisk resolution."""
+    candidates: List[Path] = []
+    seen = set()
+
+    def add_path(p: Path) -> None:
+        if p not in seen:
+            seen.add(p)
+            candidates.append(p)
+
+    if target_alias and not is_auto:
+        add_path(config_path / f"token_{target_alias}.json")
+        add_path(config_path / f"token_{sanitize_filename(target_alias)}.json")
+
+    if expected_email:
+        add_path(config_path / f"token_{expected_email}.json")
+        add_path(config_path / f"token_{sanitize_filename(expected_email)}.json")
+        for al, em in accounts_map.items():
+            if em.lower() == expected_email.lower():
+                add_path(config_path / f"token_{al}.json")
+
+    if target_alias and target_alias in accounts_map:
+        mapped_email = accounts_map[target_alias]
+        add_path(config_path / f"token_{mapped_email}.json")
+        add_path(config_path / f"token_{sanitize_filename(mapped_email)}.json")
+
+    if is_auto:
+        if preferred_alias:
+            add_path(config_path / f"token_{preferred_alias}.json")
+        add_path(config_path / "token.json")
+        add_path(config_path / "token_default.json")
+
+    return candidates
+
+
+def verify_existing_account_token(
+    config_path: Path,
+    credentials_data: dict,
+    target_alias: Optional[str],
+    expected_email: Optional[str],
+    accounts_map: Dict[str, str],
+    preferred_alias: Optional[str],
+    is_auto: bool,
+) -> Optional[Tuple[Path, str]]:
+    """Checks whether an existing on-disk token is valid, verified, and matches the expected account."""
+    installed = credentials_data.get("installed") or credentials_data.get("web") or {}
+    expected_client_id = installed.get("client_id")
+
+    for cand in _candidate_token_paths(
+        config_path=config_path,
+        target_alias=target_alias,
+        expected_email=expected_email,
+        accounts_map=accounts_map,
+        preferred_alias=preferred_alias,
+        is_auto=is_auto,
+    ):
+        token_dict = load_token(cand)
+        if not token_dict:
+            continue
+
+        access_token = token_dict.get("access_token") or token_dict.get("token", "")
+        refresh_token = token_dict.get("refresh_token", "")
+
+        refreshed = False
+        if (not access_token or _is_token_near_expiry(token_dict)) and refresh_token:
+            new_token = refresh_access_token(credentials_data, refresh_token)
+            if new_token:
+                access_token = new_token
+                refreshed = True
+
+        if not access_token:
+            continue
+
+        actual_email = get_authenticated_email(access_token, expected_client_id=expected_client_id)
+        if not actual_email and not refreshed and refresh_token:
+            new_token = refresh_access_token(credentials_data, refresh_token)
+            if new_token:
+                actual_email = get_authenticated_email(new_token, expected_client_id=expected_client_id)
+
+        if not actual_email:
+            continue
+
+        if expected_email and actual_email.lower() != expected_email.lower():
+            continue
+
+        return cand, actual_email
+
+    return None
+
+
 def authenticate_account(
     account: Optional[str] = None,
     config_dir: str = "config",
     port: int = 9915,
     open_browser: bool = True,
     max_attempts: int = 2,
+    force_verify: bool = False,
 ) -> Path:
     """Runs OAuth2 authorization with multi-email verification against accounts.md."""
     config_path = Path(config_dir).resolve()
@@ -440,6 +588,7 @@ def authenticate_account(
         print("Please download OAuth 2.0 Client ID (Desktop App) from Google Cloud Console.")
         sys.exit(1)
 
+    credentials_data = json.loads(credentials_path.read_text(encoding="utf-8"))
     accounts_map, md_path = load_accounts_map()
     preferred_alias = get_preferred_alias(md_path)
 
@@ -472,6 +621,26 @@ def authenticate_account(
         # No account specified: dynamic discovery mode
         expected_email = None
         target_alias = preferred_alias or (next(iter(accounts_map.keys())) if accounts_map else None)
+
+    if not force_verify:
+        verified = verify_existing_account_token(
+            config_path=config_path,
+            credentials_data=credentials_data,
+            target_alias=target_alias,
+            expected_email=expected_email,
+            accounts_map=accounts_map,
+            preferred_alias=preferred_alias,
+            is_auto=(raw_input == ""),
+        )
+        if verified is not None:
+            verified_path, verified_email = verified
+            label = target_alias or verified_email
+            print(
+                f"\n✅ Google account '{label}' ({verified_email}) is already verified at: {verified_path}\n"
+                "Skipping re-verification (pass --force-verify to force a fresh OAuth login).",
+                flush=True,
+            )
+            return verified_path
 
     active_alias_hint = target_alias or "auto"
     token_path = config_path / f"token_{active_alias_hint}.json"
@@ -648,6 +817,11 @@ def main() -> None:
         action="store_true",
         help="Do not attempt to auto-launch system web browser (prints link only)",
     )
+    parser.add_argument(
+        "--force-verify",
+        action="store_true",
+        help="Bypass existing-token verification check and force a fresh OAuth login flow",
+    )
 
     args = parser.parse_args()
     authenticate_account(
@@ -655,6 +829,7 @@ def main() -> None:
         config_dir=args.config_dir,
         port=args.port,
         open_browser=not args.no_browser,
+        force_verify=args.force_verify,
     )
 
 

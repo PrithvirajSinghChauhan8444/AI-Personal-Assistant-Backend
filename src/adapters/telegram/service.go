@@ -2,14 +2,18 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"html"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"assistant/src/gateway"
+	"assistant/src/tools"
+	"assistant/src/tools/fs"
+	"assistant/src/tools/workspace"
 )
 
 // BotService orchestrates the long-polling Telegram ingress daemon, security whitelisting,
@@ -19,6 +23,7 @@ type BotService struct {
 	gw               *gateway.Gateway
 	sessionMgr       *SessionManager
 	restarter        Restarter
+	configDir        string
 	throttleInterval time.Duration
 	pollingTimeout   time.Duration
 	maxMessageLength int
@@ -60,11 +65,17 @@ func NewBotService(cfg Config) (*BotService, error) {
 		restarter = NewProcessRestarter(ProcessRestarterConfig{})
 	}
 
+	configDir := cfg.ConfigDir
+	if configDir == "" {
+		configDir = "config"
+	}
+
 	bot := &BotService{
 		client:           cfg.Client,
 		gw:               cfg.Gateway,
-		sessionMgr:       NewSessionManager(cfg.AllowedUserIDs),
+		sessionMgr:       NewSessionManagerWithStore(cfg.AllowedUserIDs, cfg.Store, cfg.SessionTimeout),
 		restarter:        restarter,
+		configDir:        configDir,
 		throttleInterval: throttle,
 		pollingTimeout:   timeout,
 		maxMessageLength: maxLen,
@@ -94,7 +105,8 @@ func (s *BotService) Start(ctx context.Context) error {
 	commands := []BotCommand{
 		{Command: "start", Description: "Start interacting with AI assistant"},
 		{Command: "help", Description: "Show available commands & instructions"},
-		{Command: "getfile", Description: "Send a file from your system to Telegram"},
+		{Command: "login", Description: "Connect Google Workspace account (get login link)"},
+		{Command: "getfile", Description: "Send file(s), globs, or directories to Telegram"},
 		{Command: "reset", Description: "Clear context and start fresh session"},
 		{Command: "status", Description: "View live execution and active tasks"},
 		{Command: "restart", Description: "Restart assistant server to apply changes"},
@@ -229,6 +241,11 @@ func (s *BotService) handleMessage(ctx context.Context, msg *Message) {
 		return
 	}
 
+	// Handle OAuth authorization callback redirect URLs or codes pasted by user during login
+	if s.checkPendingOAuthCallback(ctx, chatID, text) {
+		return
+	}
+
 	if strings.HasPrefix(text, "/") {
 		s.handleCommand(ctx, chatID, userID, text)
 		return
@@ -294,6 +311,9 @@ func (s *BotService) handleCommand(ctx context.Context, chatID int64, userID int
 
 	case "/status":
 		s.handleStatusCommand(ctx, chatID)
+
+	case "/login", "/auth":
+		s.handleLoginCommand(ctx, chatID, userID, parts[1:])
 
 	case "/approve":
 		feedback := strings.Join(parts[1:], " ")
@@ -491,86 +511,176 @@ func (s *BotService) processCallbackHITL(ctx context.Context, cb *CallbackQuery,
 }
 
 func (s *BotService) handleGetFileCommand(ctx context.Context, chatID int64, args []string) {
-	if len(args) == 0 {
+	filesOnly, targets := ParseGetFileArgs(args)
+	if len(targets) == 0 {
 		usage := `📄 <b>File Dispatch Service</b>
 ━━━━━━━━━━━━━━━━━━━━━━━━━━
-<b>Usage:</b> <code>/getfile &lt;file_path&gt;</code>
-<b>Examples:</b>
-• <code>/getfile ~/Documents/invoice.pdf</code>
-• <code>/getfile ./workspace/output.txt</code>
-• <code>/getfile /home/prit/report.docx</code>
+<b>Usage:</b> <code>/getfile [--files] &lt;path...&gt;</code>
 
-Files are uploaded directly to this chat from your system.`
+<b>Examples:</b>
+• <b>Single file:</b> <code>/getfile ~/Documents/invoice.pdf</code>
+• <b>Multiple files:</b> <code>/getfile ~/a.pdf "~/My Notes/b.txt"</code>
+• <b>Glob pattern:</b> <code>/getfile ~/Downloads/*.pdf</code>
+• <b>Directory (as .zip):</b> <code>/getfile ~/Documents/reports</code>
+• <b>Directory (individual files):</b> <code>/getfile --files ~/Documents/reports</code>
+
+Files and directories are uploaded directly to this chat with delivery confirmation.`
 		_, _ = s.client.SendMessage(ctx, chatID, usage)
 		return
 	}
 
-	rawPath := strings.TrimSpace(strings.Join(args, " "))
-	rawPath = strings.Trim(rawPath, "\"'`")
+	dirMode := "archive"
+	if filesOnly {
+		dirMode = "files"
+	}
 
-	if strings.HasPrefix(rawPath, "~") {
-		home, err := os.UserHomeDir()
-		if err == nil {
-			rawPath = filepath.Join(home, strings.TrimPrefix(rawPath, "~"))
+	prep := fs.PrepareShareItems(targets, fs.ShareOptions{
+		DirectoryMode: dirMode,
+		Recursive:     true,
+	})
+
+	if len(prep.Items) == 0 {
+		errSummary := FormatShareSummaryHTML(prep.Issues)
+		if len(prep.Issues) == 1 && strings.Contains(strings.ToLower(prep.Issues[0].Error), "does not exist") {
+			errSummary = fmt.Sprintf("❌ <b>File Not Found</b>\n<code>%s</code> does not exist on your host system.", escapeTelegramHTML(prep.Issues[0].Path))
 		}
+		_, _ = s.client.SendMessage(ctx, chatID, errSummary)
+		return
 	}
 
-	cleanPath := filepath.Clean(rawPath)
-	stat, err := os.Stat(cleanPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("❌ <b>File Not Found</b>\n<code>%s</code> does not exist on your host system.", escapeTelegramHTML(cleanPath)))
-			return
+	// Ensure single non-archive file carries a clear filename+size caption
+	if len(prep.Items) == 1 && !prep.Items[0].IsArchive && prep.Items[0].Caption == "" {
+		prep.Items[0].Caption = fmt.Sprintf("📄 %s (%s)", prep.Items[0].FileName, formatBytes(prep.Items[0].SizeBytes))
+	}
+
+	statusText := fmt.Sprintf("📦 <b>Uploading %d item(s) to Telegram...</b>", len(prep.Items))
+	if len(prep.Items) == 1 {
+		statusText = fmt.Sprintf("📤 <b>Uploading</b> <code>%s</code> (%s)...", escapeTelegramHTML(prep.Items[0].FileName), formatBytes(prep.Items[0].SizeBytes))
+	}
+	statusMsgID, _ := s.client.SendMessage(ctx, chatID, statusText)
+
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer fs.CleanupShareItems(prep.Items)
+		defer func() {
+			if r := recover(); r != nil {
+				fmt.Fprintf(os.Stderr, "Recovered from panic in getfile upload: %v\n", r)
+			}
+		}()
+
+		handler := NewTelegramSessionShareHandler(s.client, chatID)
+		deliveryResults, _ := handler.ShareFiles(ctx, prep.Items)
+		allResults := make([]fs.ShareFileDeliveryResult, 0, len(deliveryResults)+len(prep.Issues))
+		allResults = append(allResults, deliveryResults...)
+		allResults = append(allResults, prep.Issues...)
+
+		summaryHTML := FormatShareSummaryHTML(allResults)
+		if statusMsgID > 0 {
+			_ = s.client.EditMessageText(ctx, chatID, statusMsgID, summaryHTML)
+		} else {
+			_, _ = s.client.SendMessage(ctx, chatID, summaryHTML)
 		}
-		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("❌ <b>Access Error</b>\nUnable to access file: %v", escapeTelegramHTML(err.Error())))
-		return
-	}
-
-	if stat.IsDir() {
-		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("📁 <b>Directory Specified</b>\n<code>%s</code> is a directory, not a file. Please specify a file path.", escapeTelegramHTML(cleanPath)))
-		return
-	}
-
-	fileSize := stat.Size()
-	const (
-		cloudLimit = 50 * 1024 * 1024   // 50 MB
-		localLimit = 2000 * 1024 * 1024 // 2 GB
-	)
-
-	isLocalServer := false
-	if hc, ok := s.client.(*HTTPBotClient); ok {
-		if !strings.Contains(hc.BaseURL(), "api.telegram.org") {
-			isLocalServer = true
-		}
-	}
-
-	if isLocalServer && fileSize > localLimit {
-		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("⚠️ <b>File Exceeds 2GB Limit</b>\nFile size (%s) exceeds Telegram's 2000MB limit.", formatBytes(fileSize)))
-		return
-	} else if !isLocalServer && fileSize > cloudLimit {
-		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("⚠️ <b>File Too Large (%s)</b>\nStandard Telegram cloud Bot API limits uploads to 50MB.\n\n💡 <b>Note:</b> Run a local Telegram Bot API server and set <code>TELEGRAM_API_URL</code> to transfer files up to 2GB.", formatBytes(fileSize)))
-		return
-	}
-
-	_ = s.client.SendChatAction(ctx, chatID, "upload_document")
-
-	caption := fmt.Sprintf("📄 %s (%s)", filepath.Base(cleanPath), formatBytes(fileSize))
-	err = s.client.SendDocument(ctx, chatID, cleanPath, caption)
-	if err != nil {
-		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("❌ <b>Upload Failed</b>\nFailed to deliver file to Telegram: %v", escapeTelegramHTML(err.Error())))
-		return
-	}
+	}()
 }
 
-func formatBytes(bytes int64) string {
-	const unit = 1024
-	if bytes < unit {
-		return fmt.Sprintf("%d B", bytes)
+func (s *BotService) handleLoginCommand(ctx context.Context, chatID int64, userID int64, args []string) {
+	account := "auto"
+	forceVerify := false
+	for _, arg := range args {
+		trimmed := strings.TrimSpace(arg)
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		if lower == "force" || lower == "--force" || lower == "--force-verify" {
+			forceVerify = true
+			continue
+		}
+		if account == "auto" {
+			account = trimmed
+		}
 	}
-	div, exp := int64(unit), 0
-	for n := bytes / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
+
+	if !s.tryAcquireChat(chatID) {
+		_, _ = s.client.SendMessage(ctx, chatID, "⏳ A task is already in progress in this chat. Please wait for it to complete or use */reset*.")
+		return
 	}
-	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
+
+	sessionID := s.sessionMgr.GetOrCreateSession(chatID)
+
+	s.wg.Add(1)
+	go func() {
+		defer func() {
+			s.releaseChat(chatID)
+			if r := recover(); r != nil {
+				fmt.Fprintf(os.Stderr, "Recovered from panic in login command: %v\n", r)
+			}
+			s.wg.Done()
+		}()
+
+		authHandler := NewTelegramSessionAuthHandler(s.client, chatID)
+		workspace.RegisterSessionAuthHandler(sessionID, authHandler)
+		defer workspace.UnregisterSessionAuthHandler(sessionID)
+
+		tool := workspace.NewGoogleAuthLoginTool(s.configDir)
+		execCtx := tools.WithExecutionContext(ctx, tools.ExecutionContext{
+			SessionID: sessionID,
+			TurnID:    fmt.Sprintf("login_%d", time.Now().Unix()),
+			CallID:    "call_login",
+		})
+
+		argsJSON, _ := json.Marshal(workspace.GoogleAuthLoginArgs{
+			Account:     account,
+			ForceVerify: forceVerify,
+		})
+
+		res, err := tool.Execute(execCtx, string(argsJSON))
+		if err != nil || (res != nil && res.IsError) {
+			errMsg := "authentication was cancelled or failed"
+			if err != nil {
+				errMsg = err.Error()
+			} else if res != nil && res.Stderr != "" {
+				errMsg = res.Stderr
+			}
+			_ = authHandler.OnAuthFailed(ctx, account, fmt.Errorf("%s", errMsg))
+		} else if res != nil && strings.Contains(res.Stdout, "already verified") {
+			forceCmd := "/login force"
+			if account != "" && account != "auto" {
+				forceCmd = fmt.Sprintf("/login %s force", account)
+			}
+			msg := fmt.Sprintf("✅ <b>Google Account Already Verified!</b>\n"+
+				"Account <code>%s</code> is already authenticated and active.\n"+
+				"<i>Use <code>%s</code> to force re-authentication.</i>",
+				html.EscapeString(account), html.EscapeString(forceCmd))
+			_, _ = s.client.SendMessage(ctx, chatID, msg)
+		}
+	}()
+}
+
+func (s *BotService) checkPendingOAuthCallback(ctx context.Context, chatID int64, text string) bool {
+	sessionID := s.sessionMgr.GetOrCreateSession(chatID)
+	pending, hasPending := workspace.GetPendingAuth(sessionID)
+	if !hasPending {
+		return false
+	}
+
+	trimmed := strings.TrimSpace(text)
+	isCallback := strings.Contains(trimmed, "code=") ||
+		strings.Contains(trimmed, "localhost:") ||
+		(strings.HasPrefix(trimmed, "4/") && len(trimmed) > 20)
+
+	if !isCallback {
+		return false
+	}
+
+	_, _ = s.client.SendMessage(ctx, chatID, "🔄 <i>Processing authorization callback...</i>")
+
+	err := workspace.ForwardOAuthCallback(pending.Port, trimmed)
+	if err != nil {
+		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("⚠️ Could not process authorization code: %v\nPlease try opening the link directly in your browser.", err))
+		return true
+	}
+
+	return true
 }

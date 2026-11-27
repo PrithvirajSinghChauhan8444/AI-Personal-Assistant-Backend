@@ -33,11 +33,29 @@ type OAuthToken struct {
 }
 
 type GoogleClient struct {
-	mu        sync.RWMutex
-	configDir string
-	creds     *OAuthCredentials
-	tokens    map[string]*OAuthToken
-	client    *http.Client
+	mu           sync.RWMutex
+	configDir    string
+	creds        *OAuthCredentials
+	tokens       map[string]*OAuthToken
+	client       *http.Client
+	tokenInfoURL string
+	userInfoURL  string
+}
+
+// VerifiedAccountInfo describes a verified Google account token found on disk.
+type VerifiedAccountInfo struct {
+	AccountKey string
+	Email      string
+	TokenPath  string
+}
+
+func isAutoAccount(account string) bool {
+	switch strings.TrimSpace(strings.ToLower(account)) {
+	case "", "default", "auto", "any", "none":
+		return true
+	default:
+		return false
+	}
 }
 
 func NewGoogleClient(configDir string) *GoogleClient {
@@ -98,9 +116,156 @@ func (gc *GoogleClient) DoAuthorizedRequest(ctx context.Context, account, method
 	return gc.client.Do(req)
 }
 
+// VerifyAccount checks whether an existing token for the requested account is present,
+// valid (refreshing if needed), issued for this OAuth client, and matches the expected email.
+func (gc *GoogleClient) VerifyAccount(ctx context.Context, account string) (*VerifiedAccountInfo, error) {
+	rawAccount := strings.TrimSpace(strings.ToLower(account))
+	expectedEmail := ""
+	if strings.Contains(rawAccount, "@") {
+		expectedEmail = rawAccount
+	} else if !isAutoAccount(rawAccount) {
+		if mdPath := findAccountsMarkdownPath(); mdPath != "" {
+			accounts := parseAccountsMarkdown(mdPath)
+			if email, ok := accounts[rawAccount]; ok && email != "" {
+				expectedEmail = strings.ToLower(strings.TrimSpace(email))
+			}
+		}
+	}
+
+	gc.mu.Lock()
+	defer gc.mu.Unlock()
+
+	accountKey := gc.resolveAccountKey(rawAccount)
+	tok, loadedPath, err := gc.loadTokenFromDiskWithPath(accountKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load token for account %q: %w", accountKey, err)
+	}
+
+	refreshed := false
+	if tok.AccessToken == "" || (!tok.Expiry.IsZero() && time.Until(tok.Expiry) <= 2*time.Minute) {
+		if tok.RefreshToken == "" {
+			return nil, fmt.Errorf("token for account %q is expired and has no refresh token", accountKey)
+		}
+		if err := gc.refreshToken(ctx, tok); err != nil {
+			return nil, fmt.Errorf("failed to refresh token for account %q: %w", accountKey, err)
+		}
+		refreshed = true
+	}
+
+	expectedClientID := ""
+	if err := gc.loadCredentials(); err == nil && gc.creds != nil {
+		expectedClientID = strings.TrimSpace(gc.creds.Installed.ClientID)
+	}
+
+	verifiedEmail, statusCode, err := gc.verifyTokenOnline(ctx, tok.AccessToken, expectedClientID)
+	if err != nil {
+		// Retry once after refreshing if tokeninfo rejected a potentially revoked/stale access token.
+		if !refreshed && tok.RefreshToken != "" && (statusCode == http.StatusBadRequest || statusCode == http.StatusUnauthorized) {
+			if refreshErr := gc.refreshToken(ctx, tok); refreshErr == nil {
+				verifiedEmail, _, err = gc.verifyTokenOnline(ctx, tok.AccessToken, expectedClientID)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if expectedEmail != "" && !strings.EqualFold(verifiedEmail, expectedEmail) {
+		return nil, fmt.Errorf("verified token belongs to %q, expected %q", verifiedEmail, expectedEmail)
+	}
+
+	gc.tokens[accountKey] = tok
+	return &VerifiedAccountInfo{
+		AccountKey: accountKey,
+		Email:      verifiedEmail,
+		TokenPath:  loadedPath,
+	}, nil
+}
+
+func (gc *GoogleClient) verifyTokenOnline(ctx context.Context, accessToken, expectedClientID string) (string, int, error) {
+	if strings.TrimSpace(accessToken) == "" {
+		return "", 0, fmt.Errorf("empty access token")
+	}
+
+	tokenInfoBase := gc.tokenInfoURL
+	if tokenInfoBase == "" {
+		tokenInfoBase = "https://oauth2.googleapis.com/tokeninfo"
+	}
+	tokenInfoEndpoint := tokenInfoBase + "?access_token=" + url.QueryEscape(accessToken)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, tokenInfoEndpoint, nil)
+	if err != nil {
+		return "", 0, err
+	}
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := gc.client.Do(req)
+	if err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			var info struct {
+				Email    string `json:"email"`
+				Aud      string `json:"aud"`
+				IssuedTo string `json:"issued_to"`
+			}
+			if decErr := json.NewDecoder(resp.Body).Decode(&info); decErr == nil {
+				aud := strings.TrimSpace(info.Aud)
+				if aud == "" {
+					aud = strings.TrimSpace(info.IssuedTo)
+				}
+				if expectedClientID != "" && aud != "" && aud != expectedClientID {
+					return "", resp.StatusCode, fmt.Errorf("client ID mismatch: got %q, expected %q", aud, expectedClientID)
+				}
+				email := strings.ToLower(strings.TrimSpace(info.Email))
+				if email != "" {
+					return email, resp.StatusCode, nil
+				}
+			}
+		} else if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
+			body, _ := io.ReadAll(resp.Body)
+			return "", resp.StatusCode, fmt.Errorf("token rejected by tokeninfo (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		}
+	}
+
+	// Fallback to userinfo endpoint if tokeninfo did not return an email or encountered a transient error.
+	userInfoEndpoint := gc.userInfoURL
+	if userInfoEndpoint == "" {
+		userInfoEndpoint = "https://www.googleapis.com/oauth2/v2/userinfo"
+	}
+	uReq, uErr := http.NewRequestWithContext(ctx, http.MethodGet, userInfoEndpoint, nil)
+	if uErr != nil {
+		return "", 0, uErr
+	}
+	uReq.Header.Set("Authorization", "Bearer "+accessToken)
+	uReq.Header.Set("Accept", "application/json")
+
+	uResp, uErr := gc.client.Do(uReq)
+	if uErr != nil {
+		return "", 0, fmt.Errorf("failed verifying token with Google: %w", uErr)
+	}
+	defer uResp.Body.Close()
+
+	if uResp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(uResp.Body)
+		return "", uResp.StatusCode, fmt.Errorf("userinfo returned status %d: %s", uResp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	var userInfo struct {
+		Email string `json:"email"`
+	}
+	if err := json.NewDecoder(uResp.Body).Decode(&userInfo); err != nil {
+		return "", uResp.StatusCode, fmt.Errorf("failed decoding userinfo response: %w", err)
+	}
+	email := strings.ToLower(strings.TrimSpace(userInfo.Email))
+	if email == "" {
+		return "", uResp.StatusCode, fmt.Errorf("verified token did not include an email address")
+	}
+	return email, uResp.StatusCode, nil
+}
+
 func (gc *GoogleClient) resolveAccountKey(account string) string {
 	account = strings.TrimSpace(strings.ToLower(account))
-	if account == "" || account == "default" {
+	if isAutoAccount(account) {
 		if mdPath := findAccountsMarkdownPath(); mdPath != "" {
 			if pref := getPreferredAlias(mdPath); pref != "" {
 				return pref
@@ -270,9 +435,14 @@ func (gc *GoogleClient) loadCredentials() error {
 }
 
 func (gc *GoogleClient) loadTokenFromDisk(accountKey string) (*OAuthToken, error) {
+	tok, _, err := gc.loadTokenFromDiskWithPath(accountKey)
+	return tok, err
+}
+
+func (gc *GoogleClient) loadTokenFromDiskWithPath(accountKey string) (*OAuthToken, string, error) {
 	var candidates []string
 
-	if accountKey != "" && accountKey != "default" {
+	if !isAutoAccount(accountKey) {
 		candidates = append(candidates,
 			filepath.Join(gc.configDir, fmt.Sprintf("token_%s.json", accountKey)),
 			filepath.Join(gc.configDir, fmt.Sprintf("token_%s.json", sanitizeFilename(accountKey))),
@@ -298,7 +468,7 @@ func (gc *GoogleClient) loadTokenFromDisk(accountKey string) (*OAuthToken, error
 	}
 
 	// Only allow generic fallback tokens if accountKey was explicitly default or empty
-	if accountKey == "" || accountKey == "default" {
+	if isAutoAccount(accountKey) {
 		if mdPath := findAccountsMarkdownPath(); mdPath != "" {
 			if pref := getPreferredAlias(mdPath); pref != "" {
 				candidates = append(candidates, filepath.Join(gc.configDir, fmt.Sprintf("token_%s.json", pref)))
@@ -322,7 +492,7 @@ func (gc *GoogleClient) loadTokenFromDisk(accountKey string) (*OAuthToken, error
 	}
 
 	if tokenBytes == nil {
-		return nil, fmt.Errorf("no valid token file found for %q", accountKey)
+		return nil, "", fmt.Errorf("no valid token file found for %q", accountKey)
 	}
 
 	var raw struct {
@@ -335,7 +505,7 @@ func (gc *GoogleClient) loadTokenFromDisk(accountKey string) (*OAuthToken, error
 	}
 
 	if err := json.Unmarshal(tokenBytes, &raw); err != nil {
-		return nil, fmt.Errorf("failed parsing token JSON from %s: %w", loadedPath, err)
+		return nil, "", fmt.Errorf("failed parsing token JSON from %s: %w", loadedPath, err)
 	}
 
 	accessToken := raw.AccessToken
@@ -352,12 +522,14 @@ func (gc *GoogleClient) loadTokenFromDisk(accountKey string) (*OAuthToken, error
 	if raw.Expiry != "" {
 		if t, err := time.Parse(time.RFC3339, raw.Expiry); err == nil {
 			token.Expiry = t
+		} else if t, err := time.Parse("2006-01-02T15:04:05.999999999", raw.Expiry); err == nil {
+			token.Expiry = t.UTC()
 		}
 	} else if raw.ExpiresAt > 0 {
 		token.Expiry = time.Unix(raw.ExpiresAt, 0)
 	}
 
-	return token, nil
+	return token, loadedPath, nil
 }
 
 func (gc *GoogleClient) refreshToken(ctx context.Context, tok *OAuthToken) error {

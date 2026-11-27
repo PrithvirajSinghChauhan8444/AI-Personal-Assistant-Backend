@@ -10,14 +10,15 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
     ToolDefinition(
         name="google_auth_login",
         category="workspace",
-        description="Initiates Google Workspace OAuth flow, starts local callback receiver, and prints the direct authorization link to terminal.",
+        description="Checks whether the Google Workspace account is already verified and, if not (or if force_verify is true), initiates the OAuth flow and prints the direct authorization link.",
         risk="LOW",
-        prompt_usage_tip="Call this when Google credentials/tokens are missing or expired, or when the user asks to log in / connect their Google account.",
+        prompt_usage_tip="Call this when Google credentials/tokens are missing or expired, or when the user asks to log in / connect their Google account. Checks if the account is already verified first unless force_verify=true.",
         parameters={
             "type": "object",
             "properties": {
                 "account": {"type": "string", "description": "Complete email address of the account (e.g. 'user@example.com'). Choose the matching email from the connected accounts in the user profile context."},
                 "port": {"type": "integer", "description": "Local callback port (default: 9915)", "default": 9915},
+                "force_verify": {"type": "boolean", "description": "If true, bypasses the existing-account verification check and forces a fresh OAuth login flow (default: false)", "default": False},
             },
         },
     ),
