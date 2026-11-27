@@ -11,44 +11,37 @@ import (
 )
 
 var (
-	styleHeader = lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("#FAFAFA")).
-			Background(lipgloss.Color("#4C1D95")).
-			Padding(0, 1)
+	// Transparent-friendly palette aligned with cli/renderer.go
+	colorBrand    = lipgloss.Color("#F59E0B") // Amber
+	colorAccent   = lipgloss.Color("#38BDF8") // Sky Cyan
+	colorIndigo   = lipgloss.Color("#818CF8") // Indigo
+	colorEmerald  = lipgloss.Color("#34D399") // Emerald
+	colorRose     = lipgloss.Color("#F87171") // Rose
+	colorBorder   = lipgloss.Color("#475569") // Slate Border
+	colorHairline = lipgloss.Color("#334155") // Subtle Rule
+	colorMuted    = lipgloss.Color("#64748B") // Dim Slate
+	colorDimText  = lipgloss.Color("#94A3B8") // Soft Slate
+	colorText     = lipgloss.Color("#E2E8F0") // Crisp Light Text
+	colorSelBg    = lipgloss.Color("#1E293B") // Subtle Selection Row
 
-	stylePane = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("#4B5563"))
-
-	stylePaneActive = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("#7C3AED"))
-
-	styleSuggestBox = lipgloss.NewStyle().
-			Border(lipgloss.NormalBorder()).
-			BorderForeground(lipgloss.Color("#3B82F6")).
-			Background(lipgloss.Color("#111827")).
-			Padding(0, 1)
-
-	styleSuggestSelected = lipgloss.NewStyle().
-				Bold(true).
-				Foreground(lipgloss.Color("#60A5FA")).
-				Background(lipgloss.Color("#1E3A8A"))
-
-	styleFooter = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#9CA3AF")).
-			Background(lipgloss.Color("#1F2937")).
-			Padding(0, 1)
-
-	styleLogTime = lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280"))
-	styleLogTag  = lipgloss.NewStyle().Foreground(lipgloss.Color("#F59E0B")).Bold(true)
-	styleLogErr  = lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444")).Bold(true)
-	styleUserTag = lipgloss.NewStyle().Foreground(lipgloss.Color("#10B981")).Bold(true)
-	styleAsstTag = lipgloss.NewStyle().Foreground(lipgloss.Color("#8B5CF6")).Bold(true)
+	styleBrand       = lipgloss.NewStyle().Bold(true).Foreground(colorBrand)
+	styleAccent      = lipgloss.NewStyle().Bold(true).Foreground(colorAccent)
+	styleIndigo      = lipgloss.NewStyle().Bold(true).Foreground(colorIndigo)
+	styleEmerald     = lipgloss.NewStyle().Bold(true).Foreground(colorEmerald)
+	styleRose        = lipgloss.NewStyle().Bold(true).Foreground(colorRose)
+	styleMuted       = lipgloss.NewStyle().Foreground(colorMuted)
+	styleDimText     = lipgloss.NewStyle().Foreground(colorDimText)
+	styleText        = lipgloss.NewStyle().Foreground(colorText)
+	styleHairline    = lipgloss.NewStyle().Foreground(colorHairline)
+	styleKeyCap      = lipgloss.NewStyle().Bold(true).Foreground(colorText)
+	styleSuggestSel  = lipgloss.NewStyle().Bold(true).Foreground(colorAccent).Background(colorSelBg)
+	styleSuggestNorm = lipgloss.NewStyle().Foreground(colorText)
+	styleThoughtLog  = lipgloss.NewStyle().Italic(true).Foreground(colorMuted)
 )
 
-// ViewResult contains the rendered ANSI string and hardware cursor coordinates.
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+// ViewResult contains the rendered ANSI string and 1-based hardware cursor coordinates.
 type ViewResult struct {
 	Screen    string
 	CursorRow int
@@ -60,7 +53,7 @@ func RenderScreen(s *UIState) ViewResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.Width < 80 || s.Height < 24 {
+	if s.Width < 65 || s.Height < 18 {
 		return ViewResult{
 			Screen:    renderTerminalTooSmall(s.Width, s.Height),
 			CursorRow: 1,
@@ -68,40 +61,79 @@ func RenderScreen(s *UIState) ViewResult {
 		}
 	}
 
-	header := renderHeader(s)
-	footer := renderFooter(s)
+	header := renderHeader(s) // 2 lines
+	headerHeight := 2
+	footer := renderFooter(s) // 1 line
+	footerHeight := 1
+
 	inputBox, inputHeight, relCursorRow, relCursorCol := renderInputBox(s)
 
-	suggestHeight := 0
-	suggestStr := ""
-	if s.IsSuggestVisible && len(s.Suggestions) > 0 {
-		suggestStr = renderSuggestions(s)
-		suggestHeight = lipgloss.Height(suggestStr)
+	hitlStr := ""
+	hitlHeight := 0
+	if s.PendingHITL != nil {
+		hitlStr = renderHITLCard(s)
+		hitlHeight = lineCount(hitlStr)
 	}
 
-	occupiedHeight := lipgloss.Height(header) + lipgloss.Height(footer) + inputHeight + suggestHeight
-	mainHeight := s.Height - occupiedHeight
-	if mainHeight < 6 {
-		mainHeight = 6
+	suggestStr := ""
+	suggestHeight := 0
+	availAfterCore := s.Height - headerHeight - footerHeight - inputHeight - hitlHeight
+	if s.IsSuggestVisible && len(s.Suggestions) > 0 && s.PendingHITL == nil && availAfterCore >= 10 {
+		maxRows := minInt(6, availAfterCore-8)
+		if maxRows >= 2 {
+			suggestStr = renderSuggestions(s, maxRows)
+			suggestHeight = lineCount(suggestStr)
+		}
+	}
+
+	mainHeight := s.Height - headerHeight - footerHeight - inputHeight - hitlHeight - suggestHeight
+	if mainHeight < 5 {
+		mainHeight = 5
 	}
 
 	panes := renderMainPanes(s, mainHeight)
 
-	var sb strings.Builder
-	sb.WriteString(header + "\n")
-	sb.WriteString(panes + "\n")
-	if suggestStr != "" {
-		sb.WriteString(suggestStr + "\n")
+	var sections []string
+	sections = append(sections, header, panes)
+	if hitlStr != "" {
+		sections = append(sections, hitlStr)
 	}
-	sb.WriteString(inputBox + "\n")
-	sb.WriteString(footer)
+	if suggestStr != "" {
+		sections = append(sections, suggestStr)
+	}
+	sections = append(sections, inputBox, footer)
 
-	// Calculate absolute hardware cursor position
-	cursorRow := lipgloss.Height(header) + lipgloss.Height(panes) + suggestHeight + relCursorRow
+	rawLines := strings.Split(strings.Join(sections, "\n"), "\n")
+	// Strict screen height & width clamp so terminal never scrolls or wraps.
+	if len(rawLines) > s.Height {
+		rawLines = rawLines[:s.Height]
+	}
+	for len(rawLines) < s.Height {
+		rawLines = append(rawLines, "")
+	}
+	for i, l := range rawLines {
+		if ansi.StringWidth(l) > s.Width {
+			rawLines[i] = ansi.Truncate(l, s.Width, "")
+		}
+	}
+
+	cursorRow := headerHeight + mainHeight + hitlHeight + suggestHeight + relCursorRow
+	if cursorRow < 1 {
+		cursorRow = 1
+	}
+	if cursorRow > s.Height {
+		cursorRow = s.Height
+	}
 	cursorCol := relCursorCol
+	if cursorCol < 1 {
+		cursorCol = 1
+	}
+	if cursorCol > s.Width {
+		cursorCol = s.Width
+	}
 
 	return ViewResult{
-		Screen:    sb.String(),
+		Screen:    strings.Join(rawLines, "\n"),
 		CursorRow: cursorRow,
 		CursorCol: cursorCol,
 	}
@@ -112,17 +144,99 @@ func renderHeader(s *UIState) string {
 	if len(sessShort) > 8 {
 		sessShort = sessShort[:8]
 	}
-	left := fmt.Sprintf(" Assistant TUI | Session: %s | Target: @%s | Model: %s",
-		sessShort, s.ActiveAgent, s.AssignedModel)
-	if s.IsGenerating {
-		left += " [Thinking/Streaming...]"
+	agentName := s.ActiveAgent
+	if agentName == "" {
+		agentName = "manager"
 	}
-	return styleHeader.Width(s.Width).Render(left)
+	modelName := s.AssignedModel
+	if modelName == "" {
+		modelName = "auto"
+	}
+
+	var statusBadge string
+	switch {
+	case s.PendingHITL != nil:
+		statusBadge = styleBrand.Render("⚠ Approval")
+	case s.IsGenerating:
+		frame := spinnerFrames[s.SpinnerTick%len(spinnerFrames)]
+		label := "Streaming"
+		if s.StatusMessage != "" && len(s.StatusMessage) <= 22 {
+			label = s.StatusMessage
+		}
+		statusBadge = styleAccent.Render(frame + " " + label)
+	default:
+		statusBadge = styleEmerald.Render("● Ready")
+	}
+
+	logsTag := styleMuted.Render("Logs:Off")
+	if s.ShowLogsPane && s.Width >= 100 {
+		logsTag = styleDimText.Render("Logs:On")
+	}
+
+	right := statusBadge + styleMuted.Render(" │ ") + logsTag + " "
+	rightW := ansi.StringWidth(right)
+
+	leftMax := s.Width - rightW - 2
+	if leftMax < 20 {
+		leftMax = 20
+	}
+
+	sep := styleMuted.Render(" · ")
+	left := " " + styleBrand.Render("◆ Assistant TUI") +
+		sep + styleMuted.Render(sessShort) +
+		sep + styleAgentBadge(agentName) +
+		sep + styleDimText.Render(modelName)
+
+	if ansi.StringWidth(left) > leftMax {
+		left = ansi.Truncate(left, leftMax, "…")
+	}
+
+	pad := s.Width - ansi.StringWidth(left) - rightW
+	if pad < 1 {
+		pad = 1
+	}
+	topLine := left + strings.Repeat(" ", pad) + right
+	if ansi.StringWidth(topLine) > s.Width {
+		topLine = ansi.Truncate(topLine, s.Width, "")
+	}
+	ruleLine := styleHairline.Render(strings.Repeat("─", s.Width))
+	return topLine + "\n" + ruleLine
 }
 
 func renderFooter(s *UIState) string {
-	hints := " [Tab] Accept  [Ctrl+L] Toggle Logs  [PgUp/PgDn] Scroll  [Ctrl+C] Cancel  [?] Help"
-	return styleFooter.Width(s.Width).Render(hints)
+	type hint struct {
+		key  string
+		desc string
+	}
+	var items []hint
+	if s.PendingHITL != nil {
+		items = []hint{
+			{"y", "approve"},
+			{"n", "deny"},
+			{"Ctrl+L", "logs"},
+			{"Ctrl+C", "cancel"},
+		}
+	} else {
+		items = []hint{
+			{"Tab", "complete"},
+			{"Enter", "send"},
+			{"Ctrl+L", "logs"},
+			{"Ctrl+T", "focus"},
+			{"PgUp/Dn", "scroll"},
+			{"Ctrl+C", "cancel/quit"},
+			{"/help", "commands"},
+		}
+	}
+
+	var parts []string
+	for _, it := range items {
+		parts = append(parts, styleKeyCap.Render(it.key)+" "+styleMuted.Render(it.desc))
+	}
+	line := " " + strings.Join(parts, styleHairline.Render(" · "))
+	if ansi.StringWidth(line) > s.Width {
+		line = ansi.Truncate(line, s.Width, "…")
+	}
+	return line
 }
 
 func renderMainPanes(s *UIState, height int) string {
@@ -132,66 +246,167 @@ func renderMainPanes(s *UIState, height int) string {
 	}
 
 	if !s.ShowLogsPane || s.Width < 100 {
-		respWidth := s.Width - 2
-		lines := prepareResponseLines(s, respWidth)
-		content := sliceLinesToHeight(lines, innerHeight, s.ResponseScroll)
-		return stylePaneActive.Width(respWidth).Height(innerHeight).Render(content)
+		respBoxWidth := s.Width
+		textWidth := respBoxWidth - 4
+		lines := prepareResponseLines(s, textWidth)
+		sliced, maxScroll := sliceLinesClamped(lines, innerHeight, &s.ResponseScroll)
+		s.MaxResponseScroll = maxScroll
+
+		badge := scrollBadge(s.ResponseScroll)
+		return buildBorderedPane("Conversation", badge, sliced, respBoxWidth, height, colorAccent)
 	}
 
-	respWidth := (s.Width * 62 / 100) - 2
-	logsWidth := s.Width - respWidth - 5
+	respBoxWidth := (s.Width * 64) / 100
+	logsBoxWidth := s.Width - respBoxWidth - 1
 
-	respLines := prepareResponseLines(s, respWidth)
-	respContent := sliceLinesToHeight(respLines, innerHeight, s.ResponseScroll)
+	respTextWidth := respBoxWidth - 4
+	logsTextWidth := logsBoxWidth - 4
 
-	logsLines := prepareLogLines(s.Logs, logsWidth)
-	logsContent := sliceLinesToHeight(logsLines, innerHeight, s.LogsScroll)
+	respLines := prepareResponseLines(s, respTextWidth)
+	respSliced, maxRespScroll := sliceLinesClamped(respLines, innerHeight, &s.ResponseScroll)
+	s.MaxResponseScroll = maxRespScroll
 
-	left := stylePaneActive.Width(respWidth).Height(innerHeight).Render(respContent)
-	right := stylePane.Width(logsWidth).Height(innerHeight).Render(logsContent)
+	logsLines := prepareLogLines(s.Logs, logsTextWidth)
+	logsSliced, maxLogsScroll := sliceLinesClamped(logsLines, innerHeight, &s.LogsScroll)
+	s.MaxLogsScroll = maxLogsScroll
 
-	return lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
+	respBorderColor := colorBorder
+	logsBorderColor := colorBorder
+	if s.Focus == FocusLogs {
+		logsBorderColor = colorIndigo
+	} else {
+		respBorderColor = colorAccent
+	}
+
+	left := buildBorderedPane("Conversation", scrollBadge(s.ResponseScroll), respSliced, respBoxWidth, height, respBorderColor)
+	right := buildBorderedPane("Telemetry & Logs", scrollBadge(s.LogsScroll), logsSliced, logsBoxWidth, height, logsBorderColor)
+
+	leftRows := strings.Split(left, "\n")
+	rightRows := strings.Split(right, "\n")
+	var joined strings.Builder
+	for i := 0; i < height; i++ {
+		var l, r string
+		if i < len(leftRows) {
+			l = leftRows[i]
+		}
+		if i < len(rightRows) {
+			r = rightRows[i]
+		}
+		joined.WriteString(l)
+		joined.WriteByte(' ')
+		joined.WriteString(r)
+		if i < height-1 {
+			joined.WriteByte('\n')
+		}
+	}
+	return joined.String()
+}
+
+func scrollBadge(scroll int) string {
+	if scroll <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("↑ %d", scroll)
+}
+
+func buildBorderedPane(title, rightBadge string, contentLines []string, boxWidth, boxHeight int, borderColor lipgloss.Color) string {
+	if boxWidth < 6 {
+		boxWidth = 6
+	}
+	if boxHeight < 3 {
+		boxHeight = 3
+	}
+	innerWidth := boxWidth - 4
+	innerHeight := boxHeight - 2
+	bStyle := lipgloss.NewStyle().Foreground(borderColor)
+	tStyle := lipgloss.NewStyle().Bold(true).Foreground(borderColor)
+
+	// Top border: ╭─ Title ───── [↑ N] ─╮
+	leftTitle := bStyle.Render("╭─ ") + tStyle.Render(title) + bStyle.Render(" ")
+	leftTitleW := ansi.StringWidth(leftTitle)
+
+	rightPart := ""
+	if rightBadge != "" {
+		rightPart = bStyle.Render(" ") + styleBrand.Render("["+rightBadge+"]") + bStyle.Render(" ─╮")
+	} else {
+		rightPart = bStyle.Render("╮")
+	}
+	rightPartW := ansi.StringWidth(rightPart)
+
+	fillDashes := boxWidth - leftTitleW - rightPartW
+	if fillDashes < 1 {
+		fillDashes = 1
+	}
+	topBorder := leftTitle + bStyle.Render(strings.Repeat("─", fillDashes)) + rightPart
+	if ansi.StringWidth(topBorder) > boxWidth {
+		topBorder = ansi.Truncate(topBorder, boxWidth, "")
+	}
+
+	var sb strings.Builder
+	sb.WriteString(topBorder)
+	sb.WriteByte('\n')
+
+	for i := 0; i < innerHeight; i++ {
+		var line string
+		if i < len(contentLines) {
+			line = contentLines[i]
+		}
+		if ansi.StringWidth(line) > innerWidth {
+			line = ansi.Truncate(line, innerWidth, "…")
+		}
+		pad := innerWidth - ansi.StringWidth(line)
+		if pad < 0 {
+			pad = 0
+		}
+		sb.WriteString(bStyle.Render("│ "))
+		sb.WriteString(line)
+		if pad > 0 {
+			sb.WriteString(strings.Repeat(" ", pad))
+		}
+		sb.WriteString(bStyle.Render(" │"))
+		sb.WriteByte('\n')
+	}
+
+	bottomBorder := bStyle.Render("╰" + strings.Repeat("─", boxWidth-2) + "╯")
+	sb.WriteString(bottomBorder)
+	return sb.String()
 }
 
 func prepareResponseLines(s *UIState, width int) []string {
-	if width < 20 {
-		width = 20
+	if width < 16 {
+		width = 16
 	}
 
 	var lines []string
 	if len(s.Messages) > 0 {
 		for _, msg := range s.Messages {
+			if len(lines) > 0 {
+				lines = append(lines, "")
+			}
 			switch msg.Role {
 			case RoleUser:
-				if len(lines) > 0 {
-					lines = append(lines, "")
-				}
-				userLine := styleUserTag.Render("User: ") + msg.Content
-				wrapped := markdown.WrapANSI(userLine, width)
+				header := styleEmerald.Render("› You")
+				lines = append(lines, header)
+				wrapped := markdown.WrapANSI(styleText.Render(msg.Content), width)
 				lines = append(lines, strings.Split(wrapped, "\n")...)
 
 			case RoleAssistant:
-				if len(lines) > 0 {
-					lines = append(lines, "")
+				label := "◆ Assistant"
+				if msg.Agent != "" && msg.Agent != "manager" {
+					label = "◆ @" + msg.Agent
 				}
-				lines = append(lines, styleAsstTag.Render("Assistant:"))
+				lines = append(lines, styleAccent.Render(label))
 				rendered := markdown.Render(msg.Content, markdown.Options{Width: width})
 				if rendered != "" {
 					lines = append(lines, strings.Split(rendered, "\n")...)
 				}
 
 			case RoleError:
-				if len(lines) > 0 {
-					lines = append(lines, "")
-				}
-				errLine := styleLogErr.Render("Error: ") + msg.Content
+				errLine := styleRose.Render("✖ Error: ") + msg.Content
 				wrapped := markdown.WrapANSI(errLine, width)
 				lines = append(lines, strings.Split(wrapped, "\n")...)
 
 			default: // RoleSystem
-				if len(lines) > 0 {
-					lines = append(lines, "")
-				}
 				rendered := markdown.Render(msg.Content, markdown.Options{Width: width})
 				if rendered != "" {
 					lines = append(lines, strings.Split(rendered, "\n")...)
@@ -202,9 +417,9 @@ func prepareResponseLines(s *UIState, width int) []string {
 		for _, l := range s.ConversationLines {
 			var rendered string
 			if strings.HasPrefix(l, "User: ") {
-				rendered = markdown.WrapANSI(styleUserTag.Render("User: ")+l[6:], width)
+				rendered = markdown.WrapANSI(styleEmerald.Render("› You: ")+l[6:], width)
 			} else if strings.HasPrefix(l, "Assistant: ") {
-				rendered = markdown.WrapANSI(styleAsstTag.Render("Assistant: ")+markdown.Render(l[11:], markdown.Options{Width: width}), width)
+				rendered = markdown.WrapANSI(styleAccent.Render("◆ Assistant: ")+markdown.Render(l[11:], markdown.Options{Width: width}), width)
 			} else {
 				rendered = markdown.Render(l, markdown.Options{Width: width})
 			}
@@ -217,115 +432,303 @@ func prepareResponseLines(s *UIState, width int) []string {
 		if len(lines) > 0 {
 			lines = append(lines, "")
 		}
-		lines = append(lines, styleAsstTag.Render("Assistant:"))
+		frame := spinnerFrames[s.SpinnerTick%len(spinnerFrames)]
+		lines = append(lines, styleAccent.Render("◆ Assistant ")+styleMuted.Render(frame))
 		rendered := markdown.Render(active, markdown.Options{Width: width, Streaming: true})
 		if rendered != "" {
 			lines = append(lines, strings.Split(rendered, "\n")...)
 		}
+	} else if s.IsGenerating {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		frame := spinnerFrames[s.SpinnerTick%len(spinnerFrames)]
+		status := "Thinking..."
+		if s.StatusMessage != "" {
+			status = s.StatusMessage
+		}
+		lines = append(lines, styleAccent.Render(frame+" ")+styleDimText.Render(status))
 	}
 
 	if len(lines) == 0 {
-		lines = append(lines, lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Render("Awaiting input... Type your prompt below."))
+		lines = append(lines, styleMuted.Render("Awaiting input... Type a prompt, `/` for commands, or `@` for agents."))
 	}
 	return lines
 }
 
 func prepareLogLines(entries []LogEntry, width int) []string {
-	var lines []string
-	if len(entries) == 0 {
-		return []string{lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Render("No telemetry events yet.")}
+	if width < 16 {
+		width = 16
 	}
+	if len(entries) == 0 {
+		return []string{styleMuted.Render("No telemetry events yet.")}
+	}
+	var lines []string
 	for _, e := range entries {
-		t := styleLogTime.Render(e.Timestamp.Format("15:04:05"))
-		tag := styleLogTag.Render("[" + e.Category + "]")
-		if e.IsError {
-			tag = styleLogErr.Render("[" + e.Category + "]")
+		ts := styleMuted.Render(e.Timestamp.Format("15:04:05"))
+		catTag := formatLogCategory(e.Category, e.IsError)
+		prefix := ts + " " + catTag + " "
+		prefixW := ansi.StringWidth(prefix)
+		msgText := ansi.Strip(strings.Join(strings.Fields(e.Message), " "))
+
+		firstW := width - prefixW
+		if firstW < 10 {
+			// Narrow pane: put header on one line and wrap message below
+			lines = append(lines, ansi.Truncate(prefix, width, "…"))
+			wrapped := strings.Split(ansi.Wrap(msgText, width-2, ""), "\n")
+			for _, wl := range wrapped {
+				if e.Category == "THOUGHT" {
+					wl = styleThoughtLog.Render(wl)
+				}
+				lines = append(lines, "  "+wl)
+			}
+			continue
 		}
-		raw := fmt.Sprintf("%s %s %s", t, tag, e.Message)
-		lines = append(lines, ansi.Truncate(raw, width, "..."))
+
+		// Wrap message: first chunk fits beside prefix, remaining chunks indent cleanly
+		firstLine := ansi.Truncate(msgText, firstW, "")
+		rest := strings.TrimSpace(strings.TrimPrefix(msgText, firstLine))
+		if e.Category == "THOUGHT" {
+			lines = append(lines, prefix+styleThoughtLog.Render(firstLine))
+		} else {
+			lines = append(lines, prefix+firstLine)
+		}
+		if rest != "" {
+			contW := width - 2
+			if contW < 8 {
+				contW = 8
+			}
+			wrapped := strings.Split(ansi.Wrap(rest, contW, ""), "\n")
+			for _, wl := range wrapped {
+				if e.Category == "THOUGHT" {
+					wl = styleThoughtLog.Render(wl)
+				}
+				lines = append(lines, "  "+wl)
+			}
+		}
 	}
 	return lines
 }
 
-func sliceLinesToHeight(lines []string, height, scroll int) string {
-	if height <= 0 {
-		return ""
+func formatLogCategory(category string, isError bool) string {
+	if isError {
+		return styleRose.Render("[" + category + "]")
+	}
+	switch category {
+	case "THOUGHT":
+		return styleMuted.Render("[THOUGHT]")
+	case "TOOL-CALL":
+		return styleAccent.Render("[TOOL]")
+	case "TOOL-OK", "SUBTASK-OK":
+		return styleEmerald.Render("[" + category + "]")
+	case "PHASE", "PLAN":
+		return styleIndigo.Render("[" + category + "]")
+	case "APPROVAL":
+		return styleBrand.Render("[APPROVAL]")
+	default:
+		return styleBrand.Render("[" + category + "]")
+	}
+}
+
+func sliceLinesClamped(lines []string, height int, scroll *int) ([]string, int) {
+	if height <= 0 || len(lines) == 0 {
+		if scroll != nil {
+			*scroll = 0
+		}
+		return nil, 0
 	}
 	total := len(lines)
-	if total == 0 {
-		return ""
+	maxScroll := total - height
+	if maxScroll < 0 {
+		maxScroll = 0
+	}
+	curScroll := 0
+	if scroll != nil {
+		if *scroll > maxScroll {
+			*scroll = maxScroll
+		}
+		if *scroll < 0 {
+			*scroll = 0
+		}
+		curScroll = *scroll
 	}
 
-	end := total - scroll
+	end := total - curScroll
 	if end > total {
 		end = total
 	}
 	if end < 1 {
 		end = 1
 	}
-
 	start := end - height
 	if start < 0 {
 		start = 0
 	}
-
-	return strings.Join(lines[start:end], "\n")
+	return lines[start:end], maxScroll
 }
 
-func renderSuggestions(s *UIState) string {
-	maxShow := minInt(len(s.Suggestions), 5)
+func renderHITLCard(s *UIState) string {
+	p := s.PendingHITL
+	if p == nil {
+		return ""
+	}
+	innerW := s.Width - 4
+	if innerW < 20 {
+		innerW = 20
+	}
+
 	var rows []string
-	for i := 0; i < maxShow; i++ {
-		item := s.Suggestions[i]
-		line := fmt.Sprintf("%-12s  %s", item.Token, item.Description)
-		if i == s.SelectedSuggest {
-			rows = append(rows, styleSuggestSelected.Render("> "+line))
-		} else {
-			rows = append(rows, "  "+line)
+	rows = append(rows, styleBrand.Render("Tool: ")+styleText.Render(p.ToolName))
+	if p.Reason != "" {
+		rows = append(rows, styleDimText.Render("Reason: "+ansi.Truncate(p.Reason, innerW-8, "…")))
+	}
+	if strings.TrimSpace(p.ArgumentsJSON) != "" {
+		argsOneLine := strings.ReplaceAll(p.ArgumentsJSON, "\n", " ")
+		rows = append(rows, styleMuted.Render("Args: "+ansi.Truncate(argsOneLine, innerW-6, "…")))
+	}
+	rows = append(rows, styleEmerald.Render("[y] Approve & Run")+"   "+styleRose.Render("[n] Deny"))
+
+	return buildBorderedPane("⚠ Approval Required", "", rows, s.Width, len(rows)+2, colorBrand)
+}
+
+func renderSuggestions(s *UIState, maxShow int) string {
+	total := len(s.Suggestions)
+	if total == 0 || maxShow <= 0 {
+		return ""
+	}
+	if maxShow > total {
+		maxShow = total
+	}
+
+	// Sliding window around SelectedSuggest
+	start := 0
+	if s.SelectedSuggest >= maxShow {
+		start = s.SelectedSuggest - maxShow + 1
+	}
+	end := start + maxShow
+	if end > total {
+		end = total
+		start = end - maxShow
+		if start < 0 {
+			start = 0
 		}
 	}
-	return styleSuggestBox.Width(s.Width - 4).Render(strings.Join(rows, "\n"))
+
+	innerW := s.Width - 4
+	var rows []string
+	for i := start; i < end; i++ {
+		item := s.Suggestions[i]
+		descMax := innerW - 18
+		if descMax < 8 {
+			descMax = 8
+		}
+		desc := ansi.Truncate(item.Description, descMax, "…")
+		line := fmt.Sprintf("%-13s %s", item.Token, desc)
+		if i == s.SelectedSuggest {
+			padded := "▸ " + line
+			if ansi.StringWidth(padded) < innerW {
+				padded += strings.Repeat(" ", innerW-ansi.StringWidth(padded))
+			} else {
+				padded = ansi.Truncate(padded, innerW, "…")
+			}
+			rows = append(rows, styleSuggestSel.Render(padded))
+		} else {
+			rows = append(rows, styleSuggestNorm.Render("  "+ansi.Truncate(line, innerW-2, "…")))
+		}
+	}
+
+	badge := ""
+	if total > maxShow {
+		badge = fmt.Sprintf("%d/%d", s.SelectedSuggest+1, total)
+	}
+	return buildBorderedPane("Suggestions (Tab complete · Enter run)", badge, rows, s.Width, len(rows)+2, colorIndigo)
 }
 
 func renderInputBox(s *UIState) (boxStr string, height int, relRow int, relCol int) {
-	promptPrefix := "> "
-	prefixWidth := runewidth.StringWidth(promptPrefix)
-
-	// Auto-wrapping within terminal width
-	contentWidth := s.Width - 4
-	if contentWidth < 20 {
-		contentWidth = 20
+	promptPrefix := "› "
+	prefixWidth := 2 // runewidth("› ") == 2
+	innerW := s.Width - 4
+	if innerW < 16 {
+		innerW = 16
+	}
+	textCols := innerW - prefixWidth
+	if textCols < 10 {
+		textCols = 10
 	}
 
-	lines := wrapRunes(s.InputBuffer, contentWidth-prefixWidth)
-	if len(lines) == 0 {
-		lines = []string{""}
+	allLines := wrapRunes(s.InputBuffer, textCols)
+	if len(allLines) == 0 {
+		allLines = []string{""}
 	}
+	cursorLine, cursorCol := computeCursorOffset(s.InputBuffer, s.CursorPos, textCols)
 
-	var sb strings.Builder
-	for i, l := range lines {
-		if i == 0 {
-			sb.WriteString(promptPrefix + l)
+	// Cap visible composer lines to 5 so main pane remains spacious.
+	const maxVisible = 5
+	startLine := 0
+	if len(allLines) > maxVisible {
+		if cursorLine >= maxVisible {
+			startLine = cursorLine - maxVisible + 1
+		}
+		if startLine+maxVisible > len(allLines) {
+			startLine = len(allLines) - maxVisible
+		}
+	}
+	endLine := minInt(len(allLines), startLine+maxVisible)
+	visible := allLines[startLine:endLine]
+
+	var formatted []string
+	for i, l := range visible {
+		absIdx := startLine + i
+		if absIdx == 0 {
+			formatted = append(formatted, styleAccent.Render(promptPrefix)+l)
 		} else {
-			sb.WriteString(strings.Repeat(" ", prefixWidth) + l)
-		}
-		if i < len(lines)-1 {
-			sb.WriteString("\n")
+			formatted = append(formatted, "  "+l)
 		}
 	}
 
-	renderedBox := lipgloss.NewStyle().
-		Border(lipgloss.NormalBorder(), true, false, false, false).
-		BorderForeground(lipgloss.Color("#6B7280")).
-		Width(s.Width).
-		Render(sb.String())
+	title := "Prompt"
+	if s.PendingHITL != nil {
+		title = "Approval Pending [y/n]"
+	} else if s.ActiveAgent != "" && s.ActiveAgent != "manager" && s.ActiveAgent != "auto" {
+		title = "Prompt (@" + s.ActiveAgent + ")"
+	}
 
-	// Compute relative cursor row & col
-	cursorLine, cursorCol := computeCursorOffset(s.InputBuffer, s.CursorPos, contentWidth-prefixWidth)
-	relRow = cursorLine + 1 // Account for top border
-	relCol = prefixWidth + cursorCol + 1
+	borderColor := colorBorder
+	if s.PendingHITL != nil {
+		borderColor = colorBrand
+	} else if !s.IsGenerating {
+		borderColor = colorAccent
+	}
 
-	return renderedBox, lipgloss.Height(renderedBox), relRow, relCol
+	box := buildBorderedPane(title, "", formatted, s.Width, len(formatted)+2, borderColor)
+
+	// 1-indexed relative row inside box: row 1 = top border, row 2 = first content line
+	relRow = 2 + (cursorLine - startLine)
+	// 1-indexed col: "│ " (2 cols) + "› " (2 cols) + cursorCol + 1
+	relCol = 5 + cursorCol
+
+	return box, len(formatted) + 2, relRow, relCol
+}
+
+func styleAgentBadge(agent string) string {
+	var col lipgloss.Color
+	switch strings.ToLower(agent) {
+	case "manager":
+		col = colorBrand
+	case "browser":
+		col = colorEmerald
+	case "research":
+		col = colorIndigo
+	case "curiosity":
+		col = lipgloss.Color("#14B8A6")
+	case "memory":
+		col = lipgloss.Color("#EC4899")
+	case "productivity":
+		col = lipgloss.Color("#F472B6")
+	default:
+		col = colorAccent
+	}
+	return lipgloss.NewStyle().Bold(true).Foreground(col).Render("@" + agent)
 }
 
 func wrapRunes(input []rune, maxCols int) []string {
@@ -364,6 +767,9 @@ func computeCursorOffset(input []rune, pos, maxCols int) (int, int) {
 	if pos > len(input) {
 		pos = len(input)
 	}
+	if pos < 0 {
+		pos = 0
+	}
 	if maxCols <= 0 {
 		maxCols = 40
 	}
@@ -388,7 +794,14 @@ func computeCursorOffset(input []rune, pos, maxCols int) (int, int) {
 }
 
 func renderTerminalTooSmall(w, h int) string {
-	return fmt.Sprintf("Terminal resolution (%dx%d) is below the minimum required (80x24).\nPlease resize your terminal window.", w, h)
+	return fmt.Sprintf("Terminal resolution (%dx%d) is below the minimum required (65x18).\nPlease resize your terminal window.", w, h)
+}
+
+func lineCount(s string) int {
+	if s == "" {
+		return 0
+	}
+	return strings.Count(s, "\n") + 1
 }
 
 func minInt(a, b int) int {

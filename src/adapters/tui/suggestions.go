@@ -15,16 +15,21 @@ type SuggestionEngine struct {
 // NewSuggestionEngine initializes default commands and known agent specialists.
 func NewSuggestionEngine(agentIdentifiers []string) *SuggestionEngine {
 	commands := []SuggestionItem{
+		{Token: "/agent", Title: "Agent Admin", Description: "Manage agents: /agent model <id> <model>, enable, disable", Kind: KindSlashCommand},
+		{Token: "/agents", Title: "Agents", Description: "List registered agents, active models, and tools", Kind: KindSlashCommand},
 		{Token: "/audit", Title: "Audit Mode", Description: "Alias for /curiosity — audit PC, dirs, apps, bindings & expectations", Kind: KindSlashCommand},
 		{Token: "/checkpoint", Title: "Checkpoint", Description: "Save an immediate state snapshot of the active session", Kind: KindSlashCommand},
-		{Token: "/clear", Title: "Clear", Description: "Clear the response screen conversation history", Kind: KindSlashCommand},
-		{Token: "/curiosity", Title: "Curiosity Mode", Description: "Audit hardware, OS, DMS/Hyprland/Zsh/Kitty, dirs, apps & save to memory", Kind: KindSlashCommand},
-		{Token: "/daemons", Title: "Daemons", Description: "List and manage background supervisor daemons", Kind: KindSlashCommand},
-		{Token: "/exit", Title: "Exit", Description: "Safely restore terminal and terminate session", Kind: KindSlashCommand},
+		{Token: "/clear", Title: "Clear", Description: "Clear the conversation viewport", Kind: KindSlashCommand},
+		{Token: "/curiosity", Title: "Curiosity Mode", Description: "Audit hardware, OS, desktop, dirs, apps & save to Memory Vault", Kind: KindSlashCommand},
+		{Token: "/daemon", Title: "Daemon Admin", Description: "Control daemons: /daemon start|stop|restart <name>", Kind: KindSlashCommand},
+		{Token: "/daemons", Title: "Daemons", Description: "List background supervisor daemons and status", Kind: KindSlashCommand},
+		{Token: "/exit", Title: "Exit", Description: "Safely restore terminal and exit session", Kind: KindSlashCommand},
 		{Token: "/help", Title: "Help", Description: "Show available commands, agents, and keybindings", Kind: KindSlashCommand},
-		{Token: "/models", Title: "Models", Description: "List Google GenAI models and active assignments", Kind: KindSlashCommand},
-		{Token: "/status", Title: "Status", Description: "Inspect memory, active goroutines, and gateway health", Kind: KindSlashCommand},
-		{Token: "/switch", Title: "Switch Agent", Description: "Set session focus to an agent (e.g. /switch browser, /switch curiosity)", Kind: KindSlashCommand},
+		{Token: "/models", Title: "Models", Description: "List available Google GenAI models and assignments", Kind: KindSlashCommand},
+		{Token: "/quit", Title: "Quit", Description: "Safely restore terminal and exit session", Kind: KindSlashCommand},
+		{Token: "/session", Title: "Session", Description: "Show active session ID and target agent", Kind: KindSlashCommand},
+		{Token: "/status", Title: "Status", Description: "Inspect memory, goroutines, and gateway health", Kind: KindSlashCommand},
+		{Token: "/switch", Title: "Switch Agent", Description: "Focus session on an agent (e.g. /switch browser, /switch auto)", Kind: KindSlashCommand},
 	}
 
 	agentItems := []SuggestionItem{
@@ -60,7 +65,6 @@ func (e *SuggestionEngine) Query(input []rune, cursor int) (matches []Suggestion
 		cursor = len(input)
 	}
 
-	// Find the start of the current word being typed before cursor
 	wordStart = cursor
 	for wordStart > 0 && !unicode.IsSpace(input[wordStart-1]) {
 		wordStart--
@@ -71,12 +75,12 @@ func (e *SuggestionEngine) Query(input []rune, cursor int) (matches []Suggestion
 		return nil, "", wordStart
 	}
 
-	// Match Slash Commands (only at start of line or standalone word starting with /)
-	if strings.HasPrefix(currentWord, "/") {
+	// Match Slash Commands only when typing the first token
+	if strings.HasPrefix(currentWord, "/") && wordStart == 0 {
 		return filterByPrefix(e.commands, currentWord), currentWord, wordStart
 	}
 
-	// Match Agent Mentions (starts with @)
+	// Match Agent Mentions anywhere
 	if strings.HasPrefix(currentWord, "@") {
 		return filterByPrefix(e.agents, currentWord), currentWord, wordStart
 	}

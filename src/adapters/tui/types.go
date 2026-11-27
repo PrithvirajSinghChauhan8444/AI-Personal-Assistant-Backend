@@ -14,6 +14,14 @@ const (
 	KindAgentMention SuggestionKind = "AGENT"
 )
 
+// FocusPane identifies which scrollable viewport receives keyboard scroll events.
+type FocusPane string
+
+const (
+	FocusConversation FocusPane = "conversation"
+	FocusLogs         FocusPane = "logs"
+)
+
 // SuggestionItem defines an autocomplete entry shown in the suggestion dropdown.
 type SuggestionItem struct {
 	Token       string         `json:"token"`       // e.g. "/switch", "@browser"
@@ -25,7 +33,7 @@ type SuggestionItem struct {
 // LogEntry encapsulates timestamped operational metadata and tool traces.
 type LogEntry struct {
 	Timestamp time.Time `json:"timestamp"`
-	Category  string    `json:"category"` // "TOOL-CALL", "TOOL-OK", "THOUGHT", "PLAN", "STATUS", "ERROR"
+	Category  string    `json:"category"` // "TOOL-CALL", "TOOL-OK", "THOUGHT", "PLAN", "STATUS", "ERROR", "STDERR"
 	Message   string    `json:"message"`
 	IsError   bool      `json:"is_error"`
 }

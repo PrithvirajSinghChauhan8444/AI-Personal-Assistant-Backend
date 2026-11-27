@@ -27,7 +27,7 @@ func Run(ctx context.Context, opts Options, sysCfg bootstrap.Config) error {
 	BindActiveSession(stack, activeSession)
 
 	sessionLogsDir := filepath.Join("workspace", "logs", "sessions")
-	closeLogs := bootstrap.AttachSessionLoggers(stack.Gateway, sessionLogsDir, opts.LiveLogs, os.Stdout)
+	closeLogs := bootstrap.AttachSessionLoggers(stack.Gateway, sessionLogsDir, opts.LiveLogs && !opts.TUI, os.Stdout)
 
 	fullCleanup := func() {
 		closeLogs()

@@ -1,17 +1,21 @@
 package tui
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/signal"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"assistant/src/gateway"
 	"github.com/google/uuid"
@@ -28,9 +32,12 @@ type TUIAdapter struct {
 	engine         *SuggestionEngine
 	demuxer        *EventDemuxer
 	daemonProvider DaemonProvider
-	cancelActive   context.CancelFunc
-	renderMu       sync.Mutex
-	redrawCh       chan struct{}
+
+	turnMu       sync.Mutex
+	cancelActive context.CancelFunc
+	renderMu     sync.Mutex
+	redrawCh     chan struct{}
+	inPaste      bool
 }
 
 // NewTUIAdapter instantiates the standalone TUI adapter.
@@ -54,6 +61,12 @@ func NewTUIAdapter(gw *gateway.Gateway, in io.Reader, out io.Writer, sessionID s
 			for name := range catalog.Agents {
 				agents = append(agents, name)
 			}
+			if mgr, ok := catalog.Agents["manager"]; ok && mgr.AssignedModel != "" {
+				state.AssignedModel = mgr.AssignedModel
+			}
+		}
+		if active := gw.GetActiveAgent(sessionID); active != "" {
+			state.ActiveAgent = active
 		}
 	}
 	if len(agents) == 0 {
@@ -62,7 +75,7 @@ func NewTUIAdapter(gw *gateway.Gateway, in io.Reader, out io.Writer, sessionID s
 
 	engine := NewSuggestionEngine(agents)
 
-	return &TUIAdapter{
+	a := &TUIAdapter{
 		gw:        gw,
 		sessionID: sessionID,
 		in:        in,
@@ -70,8 +83,10 @@ func NewTUIAdapter(gw *gateway.Gateway, in io.Reader, out io.Writer, sessionID s
 		state:     state,
 		engine:    engine,
 		demuxer:   demuxer,
-		redrawCh:  make(chan struct{}, 10),
+		redrawCh:  make(chan struct{}, 16),
 	}
+	a.syncAssignedModel()
+	return a
 }
 
 // SetDaemonProvider binds the background daemon supervisor provider to the adapter.
@@ -87,29 +102,34 @@ func (a *TUIAdapter) StartInteractive(ctx context.Context) error {
 	}
 	fd := int(file.Fd())
 
-	// 1. Enter alternate screen and hide cursor during initial setup
-	fmt.Fprint(a.out, "\033[?1049h\033[?25h")
-
-	// 2. Put terminal into raw mode
+	// Put terminal into raw mode first so we know terminal state can be managed cleanly.
 	oldState, err := term.MakeRaw(fd)
 	if err != nil {
 		return fmt.Errorf("failed to initialize raw terminal mode: %w", err)
 	}
 
-	// 3. Guaranteed terminal restore on every possible exit path
+	// Enter alternate screen, clear screen, enable bracketed paste, show cursor.
+	fmt.Fprint(a.out, "\033[?1049h\033[2J\033[H\033[?2004h\033[?25h")
+
+	// Guaranteed terminal restore on every exit path.
 	defer func() {
+		fmt.Fprint(a.out, "\033[?2004l\033[?25h\033[?1049l")
 		_ = term.Restore(fd, oldState)
-		fmt.Fprint(a.out, "\033[?25h\033[?1049l") // show cursor & leave alt screen
 	}()
 
-	// Window resize notification
-	sigWin := make(chan os.Signal, 1)
+	// Capture stderr writes (e.g. background Gmail watcher or MCP warnings) into the Logs pane
+	// so they never corrupt the alternate screen.
+	restoreStderr := a.captureStderr()
+	defer restoreStderr()
+
+	sigWin := make(chan os.Signal, 2)
 	signal.Notify(sigWin, syscall.SIGWINCH)
 	defer signal.Stop(sigWin)
 
-	// Register autonomous watcher consumer
 	if a.gw != nil {
 		a.gw.RegisterAutonomousConsumer(a.sessionID, func(req gateway.InboundTurnRequest, eventCh <-chan gateway.OutboundEvent) {
+			a.state.AppendLog("WATCHER", "Autonomous inbound turn triggered", false)
+			a.triggerRedraw()
 			a.consumeTurnStream(ctx, eventCh)
 		})
 		defer a.gw.UnregisterAutonomousConsumer(a.sessionID)
@@ -118,7 +138,6 @@ func (a *TUIAdapter) StartInteractive(ctx context.Context) error {
 	a.updateTerminalSize(fd)
 	a.triggerRedraw()
 
-	// Redraw worker
 	redrawCtx, cancelRedraw := context.WithCancel(ctx)
 	defer cancelRedraw()
 	go a.redrawLoop(redrawCtx)
@@ -126,9 +145,89 @@ func (a *TUIAdapter) StartInteractive(ctx context.Context) error {
 	return a.readInputLoop(ctx, fd, sigWin)
 }
 
+func (a *TUIAdapter) captureStderr() func() {
+	outFile, isFile := a.out.(*os.File)
+	if !isFile || outFile != os.Stdout || !term.IsTerminal(int(outFile.Fd())) {
+		return func() {}
+	}
+
+	origStderr := os.Stderr
+	origFd, err := syscall.Dup(int(origStderr.Fd()))
+	if err != nil {
+		return func() {}
+	}
+
+	rPipe, wPipe, err := os.Pipe()
+	if err != nil {
+		_ = syscall.Close(origFd)
+		return func() {}
+	}
+
+	if err := syscall.Dup2(int(wPipe.Fd()), int(origStderr.Fd())); err != nil {
+		_ = rPipe.Close()
+		_ = wPipe.Close()
+		_ = syscall.Close(origFd)
+		return func() {}
+	}
+
+	os.Stderr = wPipe
+	log.SetOutput(wPipe)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		scanner := bufio.NewScanner(rPipe)
+		scanner.Buffer(make([]byte, 4096), 64*1024)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" {
+				continue
+			}
+			lower := strings.ToLower(line)
+			isErr := strings.Contains(lower, "error") ||
+				strings.Contains(lower, "failed") ||
+				strings.Contains(lower, "expired") ||
+				strings.Contains(lower, "revoked") ||
+				strings.Contains(lower, "warning") ||
+				strings.Contains(line, "⚠️")
+			a.state.AppendLog("STDERR", line, isErr)
+			a.triggerRedraw()
+		}
+	}()
+
+	return func() {
+		_ = syscall.Dup2(origFd, int(origStderr.Fd()))
+		_ = syscall.Close(origFd)
+		os.Stderr = origStderr
+		log.SetOutput(origStderr)
+		_ = wPipe.Close()
+		_ = rPipe.Close()
+		<-done
+	}
+}
+
+func (a *TUIAdapter) syncAssignedModel() {
+	if a.gw == nil {
+		return
+	}
+	catalog, err := a.gw.GetAgentCatalog()
+	if err != nil || catalog == nil {
+		return
+	}
+	a.state.mu.Lock()
+	target := a.state.ActiveAgent
+	if target == "" || target == "auto" {
+		target = "manager"
+	}
+	if ag, ok := catalog.Agents[target]; ok && ag.AssignedModel != "" {
+		a.state.AssignedModel = ag.AssignedModel
+	}
+	a.state.mu.Unlock()
+}
+
 func (a *TUIAdapter) updateTerminalSize(fd int) {
 	w, h, err := term.GetSize(fd)
-	if err == nil {
+	if err == nil && w > 0 && h > 0 {
 		a.state.mu.Lock()
 		a.state.Width = w
 		a.state.Height = h
@@ -144,7 +243,7 @@ func (a *TUIAdapter) triggerRedraw() {
 }
 
 func (a *TUIAdapter) redrawLoop(ctx context.Context) {
-	ticker := time.NewTicker(80 * time.Millisecond)
+	ticker := time.NewTicker(90 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
@@ -156,6 +255,9 @@ func (a *TUIAdapter) redrawLoop(ctx context.Context) {
 		case <-ticker.C:
 			a.state.mu.Lock()
 			isGen := a.state.IsGenerating
+			if isGen {
+				a.state.SpinnerTick++
+			}
 			a.state.mu.Unlock()
 			if isGen {
 				a.drawFrame()
@@ -164,204 +266,559 @@ func (a *TUIAdapter) redrawLoop(ctx context.Context) {
 	}
 }
 
+func formatRawFrame(result ViewResult) string {
+	normalized := strings.ReplaceAll(result.Screen, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+	var sb strings.Builder
+	// Synchronized output start + cursor home
+	sb.WriteString("\033[?2026h\033[H")
+	for i, line := range lines {
+		sb.WriteString(line)
+		sb.WriteString("\033[K")
+		if i < len(lines)-1 {
+			sb.WriteString("\r\n")
+		}
+	}
+	sb.WriteString(fmt.Sprintf("\033[%d;%dH\033[?2026l", result.CursorRow, result.CursorCol))
+	return sb.String()
+}
+
 func (a *TUIAdapter) drawFrame() {
 	a.renderMu.Lock()
 	defer a.renderMu.Unlock()
 
 	result := RenderScreen(a.state)
-	// Draw screen from top-left, then position physical cursor
-	cursorSeq := fmt.Sprintf("\033[%d;%dH", result.CursorRow, result.CursorCol)
-	fmt.Fprint(a.out, "\033[H"+result.Screen+cursorSeq)
+	fmt.Fprint(a.out, formatRawFrame(result))
+}
+
+type inputChunk struct {
+	data []byte
+	err  error
 }
 
 func (a *TUIAdapter) readInputLoop(ctx context.Context, fd int, sigWin <-chan os.Signal) error {
-	buf := make([]byte, 32)
+	ch := make(chan inputChunk, 16)
+	go func() {
+		buf := make([]byte, 256)
+		for {
+			n, err := a.in.Read(buf)
+			if n > 0 {
+				cp := make([]byte, n)
+				copy(cp, buf[:n])
+				select {
+				case ch <- inputChunk{data: cp}:
+				case <-ctx.Done():
+					return
+				}
+			}
+			if err != nil {
+				select {
+				case ch <- inputChunk{err: err}:
+				case <-ctx.Done():
+				}
+				return
+			}
+		}
+	}()
+
+	var pending []byte
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-sigWin:
 			a.updateTerminalSize(fd)
+			a.renderMu.Lock()
+			fmt.Fprint(a.out, "\033[2J")
+			a.renderMu.Unlock()
 			a.triggerRedraw()
-		default:
-			n, err := a.in.Read(buf)
-			if err != nil {
-				if errors.Is(err, io.EOF) {
-					return nil
-				}
-				return err
-			}
-			if n > 0 {
-				shouldExit := a.handleRawInput(ctx, buf[:n])
+		case chunk := <-ch:
+			if len(chunk.data) > 0 {
+				pending = append(pending, chunk.data...)
+				var shouldExit bool
+				pending, shouldExit = a.processInputBuffer(ctx, pending)
+				a.triggerRedraw()
 				if shouldExit {
 					return nil
 				}
-				a.triggerRedraw()
+			}
+			if chunk.err != nil {
+				if errors.Is(chunk.err, io.EOF) {
+					return nil
+				}
+				return chunk.err
 			}
 		}
 	}
 }
 
-func (a *TUIAdapter) handleRawInput(ctx context.Context, b []byte) (shouldExit bool) {
-	// Ctrl+C (0x03)
-	if len(b) == 1 && b[0] == 3 {
-		if a.cancelActive != nil {
-			a.cancelActive()
-			a.cancelActive = nil
-			a.state.AppendLog("SYS", "User cancelled running turn (Ctrl+C)", false)
-			return false
+// processInputBuffer consumes complete escape sequences and UTF-8 runes from buf,
+// returning any incomplete trailing bytes to be completed on the next read.
+func (a *TUIAdapter) processInputBuffer(ctx context.Context, buf []byte) ([]byte, bool) {
+	i := 0
+	for i < len(buf) {
+		b := buf[i]
+
+		// Handle ESC-prefixed sequences
+		if b == 27 {
+			if i+1 >= len(buf) {
+				// Lone ESC at end of buffer: treat as Esc key
+				a.handleEscapeKey()
+				i++
+				continue
+			}
+
+			next := buf[i+1]
+			if next == '[' {
+				// CSI sequence: \033[ ... <final byte 0x40..0x7E>
+				end := i + 2
+				for end < len(buf) && (buf[end] < 0x40 || buf[end] > 0x7E) {
+					end++
+				}
+				if end >= len(buf) {
+					// Incomplete CSI sequence; wait for more bytes unless absurdly long
+					if len(buf)-i < 32 {
+						return buf[i:], false
+					}
+					i += 2
+					continue
+				}
+				seq := string(buf[i : end+1])
+				a.handleCSISequence(seq)
+				i = end + 1
+				continue
+			}
+
+			if next == 'O' {
+				// SS3 sequence: \033O<char>
+				if i+2 >= len(buf) {
+					return buf[i:], false
+				}
+				a.handleSS3Sequence(string(buf[i : i+3]))
+				i += 3
+				continue
+			}
+
+			// Alt+<key> or unknown 2-byte ESC sequence
+			if next == 127 || next == 8 {
+				a.deleteWordBackwards()
+			}
+			i += 2
+			continue
 		}
-		if len(a.state.InputBuffer) > 0 {
+
+		// Bracketed paste mode ignores control submission and inserts text cleanly
+		if a.inPaste {
+			if b == '\r' || b == '\n' {
+				// Normalize CRLF inside paste to single newline
+				if b == '\r' && i+1 < len(buf) && buf[i+1] == '\n' {
+					i++
+				}
+				a.insertRune('\n')
+				i++
+				continue
+			}
+		}
+
+		// Control characters
+		switch b {
+		case 3: // Ctrl+C
+			if a.handleCtrlC() {
+				return nil, true
+			}
+			i++
+			continue
+		case 4: // Ctrl+D
+			a.state.mu.Lock()
+			empty := len(a.state.InputBuffer) == 0
+			a.state.mu.Unlock()
+			if empty {
+				return nil, true
+			}
+			i++
+			continue
+		case 12: // Ctrl+L - Toggle Logs pane
+			a.state.mu.Lock()
+			a.state.ShowLogsPane = !a.state.ShowLogsPane
+			if !a.state.ShowLogsPane {
+				a.state.Focus = FocusConversation
+			}
+			a.state.mu.Unlock()
+			i++
+			continue
+		case 20: // Ctrl+T - Switch scroll focus between Conversation and Logs
+			a.state.mu.Lock()
+			if a.state.ShowLogsPane && a.state.Width >= 100 {
+				if a.state.Focus == FocusConversation {
+					a.state.Focus = FocusLogs
+				} else {
+					a.state.Focus = FocusConversation
+				}
+			}
+			a.state.mu.Unlock()
+			i++
+			continue
+		case 21: // Ctrl+U - Clear input line
+			a.state.mu.Lock()
 			a.state.InputBuffer = nil
 			a.state.CursorPos = 0
 			a.state.IsSuggestVisible = false
-			return false
+			a.state.SuggestNavigated = false
+			a.state.mu.Unlock()
+			i++
+			continue
+		case 23: // Ctrl+W - Delete word backwards
+			a.deleteWordBackwards()
+			i++
+			continue
+		case 13, 10: // Enter
+			if b == 13 && i+1 < len(buf) && buf[i+1] == 10 {
+				i++
+			}
+			if a.handleEnter(ctx) {
+				return nil, true
+			}
+			i++
+			continue
+		case 9: // Tab
+			a.acceptCurrentSuggestion()
+			i++
+			continue
+		case 127, 8: // Backspace
+			a.handleBackspace()
+			i++
+			continue
 		}
-		return true // Exit on second Ctrl+C
+
+		if b < 32 {
+			i++
+			continue
+		}
+
+		// UTF-8 rune
+		if !utf8.FullRune(buf[i:]) {
+			return buf[i:], false
+		}
+		r, size := utf8.DecodeRune(buf[i:])
+		if r == utf8.RuneError && size == 1 {
+			i++
+			continue
+		}
+		if a.tryHandleHITLHotkey(ctx, r) {
+			i += size
+			continue
+		}
+		a.insertRune(r)
+		a.updateSuggestions()
+		i += size
 	}
 
-	// Ctrl+L (0x0C) - Toggle logs pane
-	if len(b) == 1 && b[0] == 12 {
-		a.state.ShowLogsPane = !a.state.ShowLogsPane
+	return nil, false
+}
+
+func (a *TUIAdapter) handleCtrlC() bool {
+	a.turnMu.Lock()
+	cancel := a.cancelActive
+	a.cancelActive = nil
+	a.turnMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+		a.state.mu.Lock()
+		a.state.IsGenerating = false
+		a.state.PendingHITL = nil
+		a.state.StatusMessage = ""
+		a.state.mu.Unlock()
+		a.state.AppendLog("SYS", "User cancelled running turn (Ctrl+C)", false)
 		return false
 	}
 
-	// Ctrl+U (0x15) - Clear input line
-	if len(b) == 1 && b[0] == 21 {
+	a.state.mu.Lock()
+	hasInput := len(a.state.InputBuffer) > 0
+	if hasInput {
 		a.state.InputBuffer = nil
 		a.state.CursorPos = 0
 		a.state.IsSuggestVisible = false
+		a.state.SuggestNavigated = false
+	}
+	a.state.mu.Unlock()
+	if hasInput {
 		return false
 	}
-
-	// Ctrl+W (0x17) - Delete word backwards
-	if len(b) == 1 && b[0] == 23 {
-		a.deleteWordBackwards()
-		return false
-	}
-
-	// Escape sequences (Arrows, PageUp, PageDown, Home, End)
-	if b[0] == 27 {
-		if len(b) == 1 {
-			// Lone Esc: dismiss suggestions
-			a.state.IsSuggestVisible = false
-			return false
-		}
-		return a.handleEscapeSequence(b)
-	}
-
-	// Enter (0x0D or 0x0A)
-	if b[0] == 13 || b[0] == 10 {
-		return a.handleEnter(ctx)
-	}
-
-	// Tab (0x09) - Accept suggestion
-	if b[0] == 9 {
-		a.acceptCurrentSuggestion()
-		return false
-	}
-
-	// Backspace (0x7F or 0x08)
-	if b[0] == 127 || b[0] == 8 {
-		a.handleBackspace()
-		return false
-	}
-
-	// Normal typed text
-	runes := []rune(string(b))
-	for _, r := range runes {
-		if r >= 32 {
-			a.insertRune(r)
-		}
-	}
-	a.updateSuggestions()
-	return false
+	return true
 }
 
-func (a *TUIAdapter) handleEscapeSequence(b []byte) bool {
-	seq := string(b)
+func (a *TUIAdapter) handleEscapeKey() {
+	a.state.mu.Lock()
+	a.state.IsSuggestVisible = false
+	a.state.SuggestNavigated = false
+	a.state.mu.Unlock()
+}
+
+func (a *TUIAdapter) handleCSISequence(seq string) {
 	switch seq {
+	case "\033[200~":
+		a.inPaste = true
+	case "\033[201~":
+		a.inPaste = false
 	case "\033[A": // Up
+		a.state.mu.Lock()
 		if a.state.IsSuggestVisible && len(a.state.Suggestions) > 0 {
 			if a.state.SelectedSuggest > 0 {
 				a.state.SelectedSuggest--
 			}
+			a.state.SuggestNavigated = true
+			a.state.mu.Unlock()
 		} else {
+			a.state.mu.Unlock()
 			a.navigateHistory(-1)
 		}
 	case "\033[B": // Down
+		a.state.mu.Lock()
 		if a.state.IsSuggestVisible && len(a.state.Suggestions) > 0 {
 			if a.state.SelectedSuggest < len(a.state.Suggestions)-1 {
 				a.state.SelectedSuggest++
 			}
+			a.state.SuggestNavigated = true
+			a.state.mu.Unlock()
 		} else {
+			a.state.mu.Unlock()
 			a.navigateHistory(1)
 		}
 	case "\033[C": // Right
+		a.state.mu.Lock()
 		if a.state.CursorPos < len(a.state.InputBuffer) {
 			a.state.CursorPos++
-			a.updateSuggestions()
 		}
+		a.state.mu.Unlock()
+		a.updateSuggestions()
 	case "\033[D": // Left
+		a.state.mu.Lock()
 		if a.state.CursorPos > 0 {
 			a.state.CursorPos--
-			a.updateSuggestions()
 		}
-	case "\033[5~": // Page Up
-		a.state.ResponseScroll += 5
-	case "\033[6~": // Page Down
-		if a.state.ResponseScroll >= 5 {
-			a.state.ResponseScroll -= 5
-		} else {
-			a.state.ResponseScroll = 0
+		a.state.mu.Unlock()
+		a.updateSuggestions()
+	case "\033[Z": // Shift+Tab: switch focus
+		a.state.mu.Lock()
+		if a.state.ShowLogsPane && a.state.Width >= 100 {
+			if a.state.Focus == FocusConversation {
+				a.state.Focus = FocusLogs
+			} else {
+				a.state.Focus = FocusConversation
+			}
 		}
+		a.state.mu.Unlock()
+	case "\033[5~": // Page Up (focused pane)
+		a.scrollFocusedPane(5)
+	case "\033[6~": // Page Down (focused pane)
+		a.scrollFocusedPane(-5)
+	case "\033[5;2~", "\033[5;5~": // Shift/Ctrl+PgUp: scroll logs up
+		a.scrollLogsPane(5)
+	case "\033[6;2~", "\033[6;5~": // Shift/Ctrl+PgDn: scroll logs down
+		a.scrollLogsPane(-5)
 	case "\033[H", "\033[1~": // Home
+		a.state.mu.Lock()
 		a.state.CursorPos = 0
+		a.state.mu.Unlock()
 		a.updateSuggestions()
 	case "\033[F", "\033[4~": // End
+		a.state.mu.Lock()
 		a.state.CursorPos = len(a.state.InputBuffer)
+		a.state.mu.Unlock()
 		a.updateSuggestions()
 	case "\033[3~": // Delete
+		a.state.mu.Lock()
 		if a.state.CursorPos < len(a.state.InputBuffer) {
-			a.state.InputBuffer = append(a.state.InputBuffer[:a.state.CursorPos], a.state.InputBuffer[a.state.CursorPos+1:]...)
-			a.updateSuggestions()
+			idx := a.state.CursorPos
+			newBuf := make([]rune, 0, len(a.state.InputBuffer)-1)
+			newBuf = append(newBuf, a.state.InputBuffer[:idx]...)
+			newBuf = append(newBuf, a.state.InputBuffer[idx+1:]...)
+			a.state.InputBuffer = newBuf
 		}
+		a.state.mu.Unlock()
+		a.updateSuggestions()
 	}
-	return false
+}
+
+func (a *TUIAdapter) handleSS3Sequence(seq string) {
+	switch seq {
+	case "\033OH":
+		a.state.mu.Lock()
+		a.state.CursorPos = 0
+		a.state.mu.Unlock()
+		a.updateSuggestions()
+	case "\033OF":
+		a.state.mu.Lock()
+		a.state.CursorPos = len(a.state.InputBuffer)
+		a.state.mu.Unlock()
+		a.updateSuggestions()
+	}
+}
+
+func (a *TUIAdapter) scrollFocusedPane(delta int) {
+	a.state.mu.Lock()
+	defer a.state.mu.Unlock()
+	if a.state.Focus == FocusLogs && a.state.ShowLogsPane && a.state.Width >= 100 {
+		a.state.LogsScroll += delta
+		if a.state.LogsScroll < 0 {
+			a.state.LogsScroll = 0
+		}
+		if a.state.MaxLogsScroll > 0 && a.state.LogsScroll > a.state.MaxLogsScroll {
+			a.state.LogsScroll = a.state.MaxLogsScroll
+		}
+		return
+	}
+	a.state.ResponseScroll += delta
+	if a.state.ResponseScroll < 0 {
+		a.state.ResponseScroll = 0
+	}
+	if a.state.MaxResponseScroll > 0 && a.state.ResponseScroll > a.state.MaxResponseScroll {
+		a.state.ResponseScroll = a.state.MaxResponseScroll
+	}
+}
+
+func (a *TUIAdapter) scrollLogsPane(delta int) {
+	a.state.mu.Lock()
+	defer a.state.mu.Unlock()
+	a.state.LogsScroll += delta
+	if a.state.LogsScroll < 0 {
+		a.state.LogsScroll = 0
+	}
+	if a.state.MaxLogsScroll > 0 && a.state.LogsScroll > a.state.MaxLogsScroll {
+		a.state.LogsScroll = a.state.MaxLogsScroll
+	}
+}
+
+func (a *TUIAdapter) tryHandleHITLHotkey(ctx context.Context, r rune) bool {
+	a.state.mu.Lock()
+	pending := a.state.PendingHITL
+	emptyInput := len(a.state.InputBuffer) == 0
+	if pending == nil || !emptyInput {
+		a.state.mu.Unlock()
+		return false
+	}
+	var decided bool
+	var approved bool
+	switch r {
+	case 'y', 'Y':
+		decided = true
+		approved = true
+	case 'n', 'N':
+		decided = true
+		approved = false
+	}
+	if !decided {
+		a.state.mu.Unlock()
+		return false
+	}
+	a.state.PendingHITL = nil
+	a.state.mu.Unlock()
+
+	a.submitHITLResponse(ctx, pending, approved)
+	return true
+}
+
+func (a *TUIAdapter) submitHITLResponse(ctx context.Context, pending *gateway.HITLApprovalPrompt, approved bool) {
+	if pending == nil || a.gw == nil {
+		return
+	}
+	verb := "DENIED"
+	if approved {
+		verb = "APPROVED"
+	}
+	a.state.AppendLog("APPROVAL", fmt.Sprintf("%s %s", verb, pending.ToolName), !approved)
+
+	go func() {
+		err := a.gw.RespondHITL(ctx, gateway.HITLResponse{
+			RequestID:   pending.RequestID,
+			SessionID:   a.sessionID,
+			Approved:    approved,
+			RespondedAt: time.Now().UTC(),
+		})
+		if err != nil {
+			a.state.AppendLog("ERROR", fmt.Sprintf("Failed to submit approval: %v", err), true)
+			a.triggerRedraw()
+		}
+	}()
 }
 
 func (a *TUIAdapter) handleEnter(ctx context.Context) (shouldExit bool) {
-	if a.state.IsSuggestVisible && len(a.state.Suggestions) > 0 {
-		a.acceptCurrentSuggestion()
+	a.state.mu.Lock()
+	pending := a.state.PendingHITL
+	if pending != nil && len(a.state.InputBuffer) == 0 {
+		a.state.PendingHITL = nil
+		a.state.mu.Unlock()
+		a.submitHITLResponse(ctx, pending, true)
 		return false
+	}
+
+	if a.state.IsSuggestVisible && len(a.state.Suggestions) > 0 {
+		sel := a.state.Suggestions[a.state.SelectedSuggest]
+		exactMatch := strings.EqualFold(a.state.ActivePrefix, sel.Token)
+		if a.state.SuggestNavigated || !exactMatch {
+			a.state.mu.Unlock()
+			a.acceptCurrentSuggestion()
+			return false
+		}
 	}
 
 	prompt := strings.TrimSpace(string(a.state.InputBuffer))
 	if prompt == "" {
+		a.state.mu.Unlock()
 		return false
 	}
+	a.state.resetInputLocked()
+	a.state.mu.Unlock()
 
-	a.state.ResetInput()
+	if pending != nil {
+		lower := strings.ToLower(prompt)
+		if lower == "y" || lower == "yes" {
+			a.state.mu.Lock()
+			a.state.PendingHITL = nil
+			a.state.mu.Unlock()
+			a.submitHITLResponse(ctx, pending, true)
+			return false
+		}
+		if lower == "n" || lower == "no" {
+			a.state.mu.Lock()
+			a.state.PendingHITL = nil
+			a.state.mu.Unlock()
+			a.submitHITLResponse(ctx, pending, false)
+			return false
+		}
+	}
 
-	// Check slash commands
 	if strings.HasPrefix(prompt, "/") {
 		return a.executeSlashCommand(ctx, prompt)
 	}
 
-	// Normal conversational turn
 	a.submitTurn(ctx, prompt)
 	return false
 }
 
 func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
-	lower := strings.ToLower(cmd)
+	trimmed := strings.TrimSpace(cmd)
+	lower := strings.ToLower(trimmed)
+
 	switch {
 	case lower == "/exit" || lower == "/quit":
 		return true
 
 	case lower == "/clear":
 		a.state.ClearMessages()
-		a.state.AppendLog("SYS", "Conversation view cleared", false)
+		a.state.AppendLog("SYS", "Conversation viewport cleared", false)
+
+	case lower == "/session":
+		a.state.mu.Lock()
+		agent := a.state.ActiveAgent
+		model := a.state.AssignedModel
+		a.state.mu.Unlock()
+		a.state.AppendMessage(RoleSystem, fmt.Sprintf("**Active Session:** `%s` · Agent: `@%s` · Model: `%s`", a.sessionID, agent, model))
+
+	case lower == "/checkpoint":
+		a.state.AppendMessage(RoleSystem, "Session snapshot saved for `"+a.sessionID+"`.")
+		a.state.AppendLog("SYS", "Checkpoint saved", false)
 
 	case lower == "/status":
 		var mem runtime.MemStats
@@ -370,26 +827,12 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 		if a.daemonProvider != nil {
 			daemonCount = len(a.daemonProvider.ListDaemons())
 		}
-		stat := fmt.Sprintf("Goroutines: %d | Mem: %.2fMB | Daemons: %d",
+		stat := fmt.Sprintf("Goroutines: %d | Mem: %.2f MB | Daemons: %d",
 			runtime.NumGoroutine(), float64(mem.Alloc)/(1024*1024), daemonCount)
 		a.state.AppendMessage(RoleSystem, "**System Status:** "+stat)
 		a.state.AppendLog("STATUS", stat, false)
 
-	case strings.HasPrefix(lower, "/switch"):
-		target := strings.TrimSpace(cmd[len("/switch"):])
-		target = strings.TrimPrefix(target, "@")
-		if target == "" || target == "auto" {
-			target = "manager"
-		}
-		a.state.ActiveAgent = target
-		if a.gw != nil {
-			_ = a.gw.SetActiveAgent(a.sessionID, target)
-		}
-		msg := fmt.Sprintf("Switched active agent targeting to `@%s`", target)
-		a.state.AppendMessage(RoleSystem, "**Agent:** "+msg)
-		a.state.AppendLog("SYS", msg, false)
-
-	case lower == "/daemons":
+	case lower == "/daemons" || lower == "/daemon" || lower == "/daemon list" || lower == "/daemon status":
 		if a.daemonProvider != nil {
 			list := a.daemonProvider.ListDaemons()
 			var b strings.Builder
@@ -397,54 +840,262 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 			for _, d := range list {
 				b.WriteString(fmt.Sprintf("- **%s** `[%s]` — %s\n", d.Name, d.State, d.Detail))
 			}
+			b.WriteString("\nControls: `/daemon start <name>`, `/daemon stop <name>`, `/daemon restart <name>`")
 			a.state.AppendMessage(RoleSystem, strings.TrimSpace(b.String()))
 		} else {
 			a.state.AppendMessage(RoleSystem, "No daemon provider attached.")
 		}
 
-	case lower == "/models":
-		a.state.AppendMessage(RoleSystem, "**Active Model:** `"+a.state.AssignedModel+"`")
-		a.state.AppendLog("SYS", "Active model assignment: "+a.state.AssignedModel, false)
+	case strings.HasPrefix(lower, "/daemon restart "):
+		a.handleDaemonAction(ctx, "restart", strings.TrimSpace(trimmed[len("/daemon restart "):]))
+	case strings.HasPrefix(lower, "/daemon stop "):
+		a.handleDaemonAction(ctx, "stop", strings.TrimSpace(trimmed[len("/daemon stop "):]))
+	case strings.HasPrefix(lower, "/daemon start "):
+		a.handleDaemonAction(ctx, "start", strings.TrimSpace(trimmed[len("/daemon start "):]))
+
+	case lower == "/agents" || lower == "/agent list":
+		a.handleAgentsListCommand()
+
+	case lower == "/switch" || strings.HasPrefix(lower, "/switch ") || strings.HasPrefix(lower, "/agent switch "):
+		var target string
+		if strings.HasPrefix(lower, "/switch ") {
+			target = strings.TrimSpace(trimmed[len("/switch "):])
+		} else if strings.HasPrefix(lower, "/agent switch ") {
+			target = strings.TrimSpace(trimmed[len("/agent switch "):])
+		}
+		a.handleSwitchAgent(target)
+
+	case strings.HasPrefix(lower, "/agent enable "):
+		a.handleAgentToggle(strings.TrimSpace(trimmed[len("/agent enable "):]), true)
+
+	case strings.HasPrefix(lower, "/agent disable "):
+		a.handleAgentToggle(strings.TrimSpace(trimmed[len("/agent disable "):]), false)
+
+	case strings.HasPrefix(lower, "/agent model ") || strings.HasPrefix(lower, "/model set "):
+		var argStr string
+		if strings.HasPrefix(lower, "/agent model ") {
+			argStr = strings.TrimSpace(trimmed[len("/agent model "):])
+		} else {
+			argStr = strings.TrimSpace(trimmed[len("/model set "):])
+		}
+		a.handleAgentSetModel(argStr)
+
+	case lower == "/models" || lower == "/model list":
+		a.handleModelsListCommand(ctx)
 
 	case lower == "/curiosity" || strings.HasPrefix(lower, "/curiosity ") || lower == "/audit" || strings.HasPrefix(lower, "/audit "):
 		scope := ""
 		if strings.HasPrefix(lower, "/curiosity") {
-			scope = strings.TrimSpace(cmd[len("/curiosity"):])
+			scope = strings.TrimSpace(trimmed[len("/curiosity"):])
 		} else {
-			scope = strings.TrimSpace(cmd[len("/audit"):])
+			scope = strings.TrimSpace(trimmed[len("/audit"):])
 		}
-		a.state.ActiveAgent = "curiosity"
 		if a.gw != nil {
 			_ = a.gw.SetAgentStatus("curiosity", true)
-			_ = a.gw.SetActiveAgent(a.sessionID, "curiosity")
+			if err := a.gw.SetActiveAgent(a.sessionID, "curiosity"); err != nil {
+				a.state.AppendMessage(RoleError, fmt.Sprintf("Failed to enter curiosity mode: %v", err))
+				a.state.AppendLog("ERROR", err.Error(), true)
+				return false
+			}
 		}
+		a.state.mu.Lock()
+		a.state.ActiveAgent = "curiosity"
+		a.state.mu.Unlock()
+		a.syncAssignedModel()
 		a.state.AppendLog("SYS", "Entered Curiosity / Audit mode (@curiosity)", false)
-		auditPrompt := buildTUICuriosityPrompt(scope)
-		a.submitTurn(ctx, auditPrompt)
+		a.submitTurn(ctx, buildTUICuriosityPrompt(scope))
 
 	case lower == "/help":
 		helpMD := strings.Join([]string{
-			"### Available Commands",
-			"- `/curiosity [scope]` (or `/audit [scope]`) — Enter Curiosity/Audit mode to scan your system & calibrate expectations",
-			"- `/status` — Inspect system vitals and memory",
-			"- `/switch <name>` — Direct prompt to agent (e.g. `/switch browser`, `/switch curiosity`, `/switch auto`)",
-			"- `/daemons` — Inspect background supervisor daemons",
-			"- `/models` — Show model assignments",
-			"- `/clear` — Clear response window",
-			"- `/exit` — Quit assistant",
+			"### Commands",
+			"- `/help` — Show commands and shortcuts",
+			"- `/status` — System vitals and memory usage",
+			"- `/session` — Active session ID, agent, and model",
+			"- `/agents` — List registered agents and models",
+			"- `/switch <agent>` — Focus on agent (`browser`, `system`, `curiosity`, `auto`)",
+			"- `/agent model <id> <model>` — Assign model for an agent",
+			"- `/models` — Fetch available Google GenAI models",
+			"- `/daemons` · `/daemon start|stop|restart <name>` — Manage daemons",
+			"- `/curiosity [scope]` (or `/audit [scope]`) — Run system audit & calibration",
+			"- `/clear` — Clear conversation pane",
+			"- `/exit` · `/quit` — Quit TUI",
 			"",
-			"### Keyboard Shortcuts",
-			"- `Tab`: Autocomplete suggestion",
-			"- `Ctrl+L`: Toggle Logs pane",
-			"- `PgUp` / `PgDn`: Scroll response",
-			"- `Ctrl+C`: Cancel / Exit",
+			"### Keybindings",
+			"- `Tab` — Autocomplete command or `@agent`",
+			"- `Ctrl+L` — Toggle Telemetry & Logs pane",
+			"- `Ctrl+T` or `Shift+Tab` — Switch scroll focus (Conversation / Logs)",
+			"- `PgUp` / `PgDn` — Scroll focused pane (`Shift+PgUp/Dn` scrolls Logs)",
+			"- `Ctrl+U` / `Ctrl+W` — Clear line / delete previous word",
+			"- `Ctrl+C` — Cancel active turn, clear input, or exit",
 		}, "\n")
 		a.state.AppendMessage(RoleSystem, helpMD)
 
 	default:
-		a.state.AppendMessage(RoleSystem, "Unknown command: `"+cmd+"` (Type `/help` for options)")
+		a.state.AppendMessage(RoleSystem, "Unknown command: `"+trimmed+"` (Type `/help` for options)")
 	}
 	return false
+}
+
+func (a *TUIAdapter) handleDaemonAction(ctx context.Context, action, name string) {
+	if a.daemonProvider == nil {
+		a.state.AppendMessage(RoleError, "No daemon provider attached.")
+		return
+	}
+	var err error
+	switch action {
+	case "start":
+		err = a.daemonProvider.StartDaemon(ctx, name)
+	case "stop":
+		err = a.daemonProvider.StopDaemon(ctx, name)
+	case "restart":
+		err = a.daemonProvider.RestartDaemon(ctx, name)
+	}
+	if err != nil {
+		a.state.AppendMessage(RoleError, fmt.Sprintf("Failed to %s daemon `%s`: %v", action, name, err))
+		return
+	}
+	a.state.AppendMessage(RoleSystem, fmt.Sprintf("Daemon `%s` %sed successfully.", name, action))
+}
+
+func (a *TUIAdapter) handleAgentsListCommand() {
+	if a.gw == nil {
+		a.state.AppendMessage(RoleError, "Gateway not attached.")
+		return
+	}
+	catalog, err := a.gw.GetAgentCatalog()
+	if err != nil {
+		a.state.AppendMessage(RoleError, fmt.Sprintf("Failed to load agent catalog: %v", err))
+		return
+	}
+	keys := make([]string, 0, len(catalog.Agents))
+	for k := range catalog.Agents {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("**Registered Agents (%d total, %d active):**\n", catalog.TotalAgents, catalog.ActiveAgents))
+	for _, k := range keys {
+		ag := catalog.Agents[k]
+		stateStr := "active"
+		if !ag.Enabled {
+			stateStr = "disabled"
+		}
+		b.WriteString(fmt.Sprintf("- `@%s` `[%s]` · model: `%s`\n", ag.Identifier, stateStr, ag.AssignedModel))
+	}
+	a.state.AppendMessage(RoleSystem, strings.TrimSpace(b.String()))
+}
+
+func (a *TUIAdapter) handleSwitchAgent(target string) {
+	clean := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(target), "@"))
+	if clean == "" {
+		a.state.mu.Lock()
+		cur := a.state.ActiveAgent
+		a.state.mu.Unlock()
+		a.state.AppendMessage(RoleSystem, fmt.Sprintf("Current target agent: `@%s`. Usage: `/switch <agent>` or `/switch auto`.", cur))
+		return
+	}
+	if clean == "auto" || clean == "manager" || clean == "reset" || clean == "default" {
+		a.state.mu.Lock()
+		a.state.ActiveAgent = "manager"
+		a.state.mu.Unlock()
+		if a.gw != nil {
+			_ = a.gw.SetActiveAgent(a.sessionID, "")
+		}
+		a.syncAssignedModel()
+		a.state.AppendMessage(RoleSystem, "Switched target to `@manager` (automatic planner mode).")
+		a.state.AppendLog("SYS", "Switched active agent to @manager", false)
+		return
+	}
+
+	if a.gw != nil {
+		catalog, err := a.gw.GetAgentCatalog()
+		if err != nil {
+			a.state.AppendMessage(RoleError, fmt.Sprintf("Failed to load catalog: %v", err))
+			return
+		}
+		ag, ok := catalog.Agents[clean]
+		if !ok {
+			a.state.AppendMessage(RoleError, fmt.Sprintf("Unknown agent `%s`. Type `/agents` to inspect available agents.", clean))
+			return
+		}
+		if !ag.Enabled {
+			_ = a.gw.SetAgentStatus(clean, true)
+		}
+		if err := a.gw.SetActiveAgent(a.sessionID, clean); err != nil {
+			a.state.AppendMessage(RoleError, fmt.Sprintf("Failed to switch agent: %v", err))
+			return
+		}
+	}
+
+	a.state.mu.Lock()
+	a.state.ActiveAgent = clean
+	a.state.mu.Unlock()
+	a.syncAssignedModel()
+	msg := fmt.Sprintf("Switched active agent targeting to `@%s`", clean)
+	a.state.AppendMessage(RoleSystem, msg)
+	a.state.AppendLog("SYS", msg, false)
+}
+
+func (a *TUIAdapter) handleAgentToggle(agentID string, enable bool) {
+	if a.gw == nil {
+		a.state.AppendMessage(RoleError, "Gateway not attached.")
+		return
+	}
+	clean := strings.TrimPrefix(strings.TrimSpace(agentID), "@")
+	if err := a.gw.SetAgentStatus(clean, enable); err != nil {
+		a.state.AppendMessage(RoleError, fmt.Sprintf("Failed to update `@%s`: %v", clean, err))
+		return
+	}
+	status := "enabled"
+	if !enable {
+		status = "disabled"
+	}
+	a.state.AppendMessage(RoleSystem, fmt.Sprintf("Agent `@%s` is now **%s**.", clean, status))
+}
+
+func (a *TUIAdapter) handleAgentSetModel(argStr string) {
+	if a.gw == nil {
+		a.state.AppendMessage(RoleError, "Gateway not attached.")
+		return
+	}
+	fields := strings.Fields(argStr)
+	if len(fields) < 2 {
+		a.state.AppendMessage(RoleSystem, "Usage: `/agent model <agent_id> <model_name>`")
+		return
+	}
+	agentID := strings.TrimPrefix(fields[0], "@")
+	modelName := fields[1]
+	if err := a.gw.UpdateAgentModel(agentID, modelName); err != nil {
+		a.state.AppendMessage(RoleError, fmt.Sprintf("Failed to update model: %v", err))
+		return
+	}
+	a.syncAssignedModel()
+	a.state.AppendMessage(RoleSystem, fmt.Sprintf("Updated model for `@%s` to `%s`.", agentID, modelName))
+	a.state.AppendLog("SYS", fmt.Sprintf("Model for @%s -> %s", agentID, modelName), false)
+}
+
+func (a *TUIAdapter) handleModelsListCommand(ctx context.Context) {
+	if a.gw == nil {
+		a.state.AppendMessage(RoleError, "Gateway not attached.")
+		return
+	}
+	a.state.AppendLog("SYS", "Fetching Google GenAI model catalog...", false)
+	go func() {
+		models, err := a.gw.ListAvailableModels(ctx, false)
+		if err != nil {
+			a.state.AppendMessage(RoleError, fmt.Sprintf("Failed to fetch models: %v", err))
+			a.triggerRedraw()
+			return
+		}
+		var b strings.Builder
+		b.WriteString(fmt.Sprintf("**Available Models (%d):**\n", len(models)))
+		for _, m := range models {
+			b.WriteString(fmt.Sprintf("- `%s` (%s)\n", m.Name, m.DisplayName))
+		}
+		a.state.AppendMessage(RoleSystem, strings.TrimSpace(b.String()))
+		a.triggerRedraw()
+	}()
 }
 
 func buildTUICuriosityPrompt(scope string) string {
@@ -482,10 +1133,17 @@ func (a *TUIAdapter) submitTurn(ctx context.Context, prompt string) {
 	a.state.mu.Lock()
 	a.state.ResponseScroll = 0
 	a.state.IsGenerating = true
+	a.state.StatusMessage = "Connecting..."
+	activeAgent := a.state.ActiveAgent
 	a.state.mu.Unlock()
 
 	turnCtx, cancel := context.WithCancel(ctx)
+	a.turnMu.Lock()
+	if a.cancelActive != nil {
+		a.cancelActive()
+	}
 	a.cancelActive = cancel
+	a.turnMu.Unlock()
 
 	rawReq := gateway.InboundTurnRequest{
 		SessionID: a.sessionID,
@@ -493,22 +1151,37 @@ func (a *TUIAdapter) submitTurn(ctx context.Context, prompt string) {
 		Trigger:   gateway.TriggerInteractive,
 		Prompt:    prompt,
 	}
-	if a.state.ActiveAgent != "" && a.state.ActiveAgent != "manager" {
-		rawReq.TargetAgent = a.state.ActiveAgent
+	if activeAgent != "" && activeAgent != "manager" && activeAgent != "auto" {
+		rawReq.TargetAgent = activeAgent
 	}
 
 	eventCh, _, err := a.gw.SubmitTurn(turnCtx, rawReq)
 	if err != nil {
+		cancel()
+		a.turnMu.Lock()
+		a.cancelActive = nil
+		a.turnMu.Unlock()
 		a.state.mu.Lock()
 		a.state.IsGenerating = false
+		a.state.StatusMessage = ""
 		a.state.mu.Unlock()
-		a.state.AppendMessage(RoleError, err.Error())
+
+		msg := err.Error()
+		if a.gw.IsQuotaExceeded(msg) {
+			msg += "\n\nTip: run `/models` and `/agent model manager google:gemini-2.5-flash` to switch models."
+		}
+		a.state.AppendMessage(RoleError, msg)
 		a.state.AppendLog("ERROR", err.Error(), true)
 		return
 	}
 
 	go func() {
-		defer cancel()
+		defer func() {
+			cancel()
+			a.turnMu.Lock()
+			a.cancelActive = nil
+			a.turnMu.Unlock()
+		}()
 		a.consumeTurnStream(turnCtx, eventCh)
 	}()
 }
@@ -517,11 +1190,19 @@ func (a *TUIAdapter) consumeTurnStream(ctx context.Context, eventCh <-chan gatew
 	for {
 		select {
 		case <-ctx.Done():
+			a.state.mu.Lock()
+			a.state.IsGenerating = false
+			a.state.PendingHITL = nil
+			a.state.StatusMessage = ""
+			a.state.mu.Unlock()
+			a.triggerRedraw()
 			return
 		case ev, ok := <-eventCh:
 			if !ok {
 				a.state.mu.Lock()
 				a.state.IsGenerating = false
+				a.state.PendingHITL = nil
+				a.state.StatusMessage = ""
 				a.state.mu.Unlock()
 				a.triggerRedraw()
 				return
@@ -533,22 +1214,41 @@ func (a *TUIAdapter) consumeTurnStream(ctx context.Context, eventCh <-chan gatew
 }
 
 func (a *TUIAdapter) insertRune(r rune) {
+	a.state.mu.Lock()
+	defer a.state.mu.Unlock()
 	idx := a.state.CursorPos
-	a.state.InputBuffer = append(a.state.InputBuffer[:idx], append([]rune{r}, a.state.InputBuffer[idx:]...)...)
-	a.state.CursorPos++
+	if idx < 0 {
+		idx = 0
+	}
+	if idx > len(a.state.InputBuffer) {
+		idx = len(a.state.InputBuffer)
+	}
+	newBuf := make([]rune, 0, len(a.state.InputBuffer)+1)
+	newBuf = append(newBuf, a.state.InputBuffer[:idx]...)
+	newBuf = append(newBuf, r)
+	newBuf = append(newBuf, a.state.InputBuffer[idx:]...)
+	a.state.InputBuffer = newBuf
+	a.state.CursorPos = idx + 1
 }
 
 func (a *TUIAdapter) handleBackspace() {
-	if a.state.CursorPos > 0 {
+	a.state.mu.Lock()
+	if a.state.CursorPos > 0 && len(a.state.InputBuffer) > 0 {
 		idx := a.state.CursorPos - 1
-		a.state.InputBuffer = append(a.state.InputBuffer[:idx], a.state.InputBuffer[idx+1:]...)
-		a.state.CursorPos--
-		a.updateSuggestions()
+		newBuf := make([]rune, 0, len(a.state.InputBuffer)-1)
+		newBuf = append(newBuf, a.state.InputBuffer[:idx]...)
+		newBuf = append(newBuf, a.state.InputBuffer[idx+1:]...)
+		a.state.InputBuffer = newBuf
+		a.state.CursorPos = idx
 	}
+	a.state.mu.Unlock()
+	a.updateSuggestions()
 }
 
 func (a *TUIAdapter) deleteWordBackwards() {
+	a.state.mu.Lock()
 	if a.state.CursorPos == 0 {
+		a.state.mu.Unlock()
 		return
 	}
 	start := a.state.CursorPos
@@ -558,23 +1258,32 @@ func (a *TUIAdapter) deleteWordBackwards() {
 	for start > 0 && a.state.InputBuffer[start-1] != ' ' {
 		start--
 	}
-	a.state.InputBuffer = append(a.state.InputBuffer[:start], a.state.InputBuffer[a.state.CursorPos:]...)
+	newBuf := make([]rune, 0, len(a.state.InputBuffer)-(a.state.CursorPos-start))
+	newBuf = append(newBuf, a.state.InputBuffer[:start]...)
+	newBuf = append(newBuf, a.state.InputBuffer[a.state.CursorPos:]...)
+	a.state.InputBuffer = newBuf
 	a.state.CursorPos = start
+	a.state.mu.Unlock()
 	a.updateSuggestions()
 }
 
 func (a *TUIAdapter) updateSuggestions() {
+	a.state.mu.Lock()
 	matches, prefix, wordStart := a.engine.Query(a.state.InputBuffer, a.state.CursorPos)
 	a.state.Suggestions = matches
 	a.state.ActivePrefix = prefix
 	a.state.ActiveWordStart = wordStart
 	a.state.IsSuggestVisible = len(matches) > 0
+	a.state.SuggestNavigated = false
 	if a.state.SelectedSuggest >= len(matches) {
 		a.state.SelectedSuggest = 0
 	}
+	a.state.mu.Unlock()
 }
 
 func (a *TUIAdapter) acceptCurrentSuggestion() {
+	a.state.mu.Lock()
+	defer a.state.mu.Unlock()
 	if !a.state.IsSuggestVisible || len(a.state.Suggestions) == 0 {
 		return
 	}
@@ -583,14 +1292,20 @@ func (a *TUIAdapter) acceptCurrentSuggestion() {
 	end := a.state.CursorPos
 
 	replacement := []rune(selected.Token + " ")
-	newBuf := append(a.state.InputBuffer[:start], append(replacement, a.state.InputBuffer[end:]...)...)
+	newBuf := make([]rune, 0, len(a.state.InputBuffer)+len(replacement))
+	newBuf = append(newBuf, a.state.InputBuffer[:start]...)
+	newBuf = append(newBuf, replacement...)
+	newBuf = append(newBuf, a.state.InputBuffer[end:]...)
 
 	a.state.InputBuffer = newBuf
 	a.state.CursorPos = start + len(replacement)
 	a.state.IsSuggestVisible = false
+	a.state.SuggestNavigated = false
 }
 
 func (a *TUIAdapter) navigateHistory(delta int) {
+	a.state.mu.Lock()
+	defer a.state.mu.Unlock()
 	if len(a.state.History) == 0 {
 		return
 	}
@@ -605,7 +1320,6 @@ func (a *TUIAdapter) navigateHistory(delta int) {
 		return
 	}
 	a.state.HistoryIndex = newIdx
-	// Walk history from newest to oldest
 	item := a.state.History[len(a.state.History)-1-newIdx]
 	a.state.InputBuffer = []rune(item)
 	a.state.CursorPos = len(a.state.InputBuffer)

@@ -212,7 +212,7 @@ Additional configuration files:
 
 ## Usage
 
-### Interactive Bubble Tea TUI
+### Interactive Dual-Pane TUI
 
 Launch the full-screen interactive dual-pane terminal interface:
 
@@ -266,7 +266,7 @@ Access the dashboard at `http://localhost:8080` to inspect live events, test app
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--tui` | `false` | Launch full-screen interactive Bubble Tea dual-pane TUI |
+| `--tui` | `false` | Launch full-screen interactive dual-pane TUI |
 | `--prompt <string>` | `""` | Execute a single instruction and exit |
 | `--plan-only` | `false` | Run Manager Agent planner only and output the task DAG |
 | `--telegram` | `false` | Start the Telegram Bot remote gateway daemon |

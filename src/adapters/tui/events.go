@@ -24,13 +24,11 @@ func (d *EventDemuxer) Process(ev gateway.OutboundEvent) {
 
 	switch ev.Type {
 	case gateway.EventTokenChunk:
-		// User-facing text: streamed exclusively to active response
 		d.state.ActiveResponse.WriteString(ev.TextDelta)
 		d.state.IsGenerating = true
-		d.state.ResponseScroll = 0 // Auto-scroll to follow generation
+		d.state.ResponseScroll = 0
 
 	case gateway.EventThoughtChunk:
-		// Internal reasoning: routed exclusively to telemetry log drawer
 		clean := strings.TrimSpace(ev.TextDelta)
 		if clean != "" {
 			d.state.appendLogLocked("THOUGHT", clean, false)
@@ -62,9 +60,14 @@ func (d *EventDemuxer) Process(ev gateway.OutboundEvent) {
 		if summary == "" {
 			summary = "ok"
 		}
-		d.state.appendLogLocked("TOOL-OK", fmt.Sprintf("%s -> %s", name, summary), isErr)
+		cat := "TOOL-OK"
+		if isErr {
+			cat = "TOOL-ERR"
+		}
+		d.state.appendLogLocked(cat, fmt.Sprintf("%s -> %s", name, summary), isErr)
 
 	case gateway.EventPhaseChange:
+		d.state.StatusMessage = string(ev.Phase)
 		d.state.appendLogLocked("PHASE", string(ev.Phase), false)
 
 	case gateway.EventPlanCreated:
@@ -117,16 +120,32 @@ func (d *EventDemuxer) Process(ev gateway.OutboundEvent) {
 		d.state.appendLogLocked("SYS", msg, false)
 
 	case gateway.EventHITLRequest:
-		d.state.appendLogLocked("APPROVAL", fmt.Sprintf("Action pending user signoff: %s", ev.StatusMsg), false)
+		d.state.PendingHITL = ev.HITL
+		detail := ev.StatusMsg
+		if ev.HITL != nil {
+			detail = ev.HITL.ToolName
+			if ev.HITL.Reason != "" {
+				detail += " — " + ev.HITL.Reason
+			}
+		}
+		d.state.appendLogLocked("APPROVAL", "Pending signoff: "+detail, false)
 
 	case gateway.EventTurnComplete:
 		d.state.IsGenerating = false
+		d.state.PendingHITL = nil
+		d.state.StatusMessage = ""
 		d.finalizeTurn()
 
 	case gateway.EventTurnError:
 		d.state.IsGenerating = false
-		d.state.ErrorMessage = ev.Error
-		d.state.appendLogLocked("ERROR", ev.Error, true)
+		d.state.PendingHITL = nil
+		d.state.StatusMessage = ""
+		errText := ev.Error
+		if errText == "" {
+			errText = ev.TextDelta
+		}
+		d.state.ErrorMessage = errText
+		d.state.appendLogLocked("ERROR", errText, true)
 		d.finalizeTurn()
 	}
 }
@@ -135,10 +154,11 @@ func (d *EventDemuxer) Process(ev gateway.OutboundEvent) {
 func (d *EventDemuxer) finalizeTurn() {
 	respText := strings.TrimSpace(d.state.ActiveResponse.String())
 	if respText != "" {
-		d.state.appendMessageLocked(RoleAssistant, respText)
+		d.state.appendMessageLocked(RoleAssistant, d.state.ActiveAgent, respText)
 	} else if d.state.ErrorMessage != "" {
-		d.state.appendMessageLocked(RoleError, d.state.ErrorMessage)
+		d.state.appendMessageLocked(RoleError, d.state.ActiveAgent, d.state.ErrorMessage)
 	}
 	d.state.ActiveResponse.Reset()
+	d.state.ErrorMessage = ""
 	d.state.ResponseScroll = 0
 }

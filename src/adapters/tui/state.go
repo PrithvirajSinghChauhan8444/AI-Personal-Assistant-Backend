@@ -4,6 +4,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"assistant/src/gateway"
 )
 
 // ConversationRole identifies the author of a TUI conversation entry.
@@ -19,6 +21,7 @@ const (
 // ConversationMessage stores a structured conversation turn for width-aware Markdown rendering.
 type ConversationMessage struct {
 	Role      ConversationRole
+	Agent     string
 	Content   string
 	Timestamp time.Time
 }
@@ -33,17 +36,21 @@ type UIState struct {
 
 	// View Controls
 	ShowLogsPane bool
+	Focus        FocusPane
 
 	// Conversation Viewport
 	Messages          []ConversationMessage
 	ConversationLines []string
 	ActiveResponse    strings.Builder
 	ResponseScroll    int
+	MaxResponseScroll int
 	IsGenerating      bool
+	SpinnerTick       int
 
 	// Telemetry & Logs
-	Logs       []LogEntry
-	LogsScroll int
+	Logs          []LogEntry
+	LogsScroll    int
+	MaxLogsScroll int
 
 	// Input Bar & Editing
 	InputBuffer  []rune
@@ -57,6 +64,10 @@ type UIState struct {
 	IsSuggestVisible bool
 	ActiveWordStart  int
 	ActivePrefix     string
+	SuggestNavigated bool
+
+	// Interactive Human-in-the-Loop Approval
+	PendingHITL *gateway.HITLApprovalPrompt
 
 	// Status & Metadata
 	SessionID     string
@@ -69,11 +80,12 @@ type UIState struct {
 
 // NewUIState initializes default state values.
 func NewUIState(sessionID string) *UIState {
-	welcome := "Welcome to Assistant TUI. Type a prompt, '/' for commands, or '@' for agents."
+	welcome := "Ready. Ask anything, type `/` for commands, or `@` to address an agent directly."
 	return &UIState{
 		Width:        100,
 		Height:       30,
 		ShowLogsPane: true,
+		Focus:        FocusConversation,
 		Messages: []ConversationMessage{
 			{Role: RoleSystem, Content: welcome, Timestamp: time.Now()},
 		},
@@ -82,7 +94,7 @@ func NewUIState(sessionID string) *UIState {
 		HistoryIndex:      -1,
 		SessionID:         sessionID,
 		ActiveAgent:       "manager",
-		AssignedModel:     "gemini-2.5-flash",
+		AssignedModel:     "auto",
 		LastActivity:      time.Now(),
 	}
 }
@@ -91,15 +103,16 @@ func NewUIState(sessionID string) *UIState {
 func (s *UIState) AppendMessage(role ConversationRole, content string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.appendMessageLocked(role, content)
+	s.appendMessageLocked(role, s.ActiveAgent, content)
 }
 
-func (s *UIState) appendMessageLocked(role ConversationRole, content string) {
+func (s *UIState) appendMessageLocked(role ConversationRole, agent, content string) {
 	if strings.TrimSpace(content) == "" {
 		return
 	}
 	s.Messages = append(s.Messages, ConversationMessage{
 		Role:      role,
+		Agent:     agent,
 		Content:   content,
 		Timestamp: time.Now(),
 	})
@@ -131,6 +144,7 @@ func (s *UIState) ClearMessages() {
 	s.Messages = nil
 	s.ConversationLines = nil
 	s.ResponseScroll = 0
+	s.MaxResponseScroll = 0
 }
 
 // AppendLog adds an operational telemetry log entry (thread-safe).
@@ -141,28 +155,42 @@ func (s *UIState) AppendLog(category, message string, isError bool) {
 }
 
 func (s *UIState) appendLogLocked(category, message string, isError bool) {
+	clean := strings.TrimSpace(strings.ReplaceAll(message, "\r", ""))
+	if clean == "" {
+		return
+	}
 	entry := LogEntry{
 		Timestamp: time.Now(),
 		Category:  category,
-		Message:   message,
+		Message:   clean,
 		IsError:   isError,
 	}
 	s.Logs = append(s.Logs, entry)
-	if len(s.Logs) > 300 {
-		s.Logs = s.Logs[len(s.Logs)-300:]
+	if len(s.Logs) > 400 {
+		s.Logs = s.Logs[len(s.Logs)-400:]
 	}
 	s.LastActivity = time.Now()
 }
 
 // ResetInput clears the input prompt after submission.
 func (s *UIState) ResetInput() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.resetInputLocked()
+}
+
+func (s *UIState) resetInputLocked() {
 	if len(s.InputBuffer) > 0 {
 		text := string(s.InputBuffer)
-		s.History = append(s.History, text)
+		if len(s.History) == 0 || s.History[len(s.History)-1] != text {
+			s.History = append(s.History, text)
+		}
 	}
 	s.InputBuffer = nil
 	s.CursorPos = 0
 	s.HistoryIndex = -1
 	s.IsSuggestVisible = false
 	s.Suggestions = nil
+	s.SelectedSuggest = 0
+	s.SuggestNavigated = false
 }
