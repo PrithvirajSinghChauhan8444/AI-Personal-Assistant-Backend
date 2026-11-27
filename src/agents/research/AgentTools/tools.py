@@ -387,15 +387,5 @@ def get_research_local_handlers() -> Dict[str, Callable]:
     }
 
 
-def enrich_prompt_with_tools(base_prompt: str, tools: List[ToolDefinition]) -> str:
-    """Enriches the agent's base system prompt with dynamic tool capability tips."""
-    tool_tips = "\n".join([
-        f"- **`{t.name}`** [{t.execution_domain} | {t.risk}]: {t.prompt_usage_tip or t.description}"
-        for t in tools
-    ])
-    header = "\n\n### Dynamically Injected Tools & Capabilities\n"
-    return f"{base_prompt.rstrip()}{header}{tool_tips}\n"
-
-
 # Expose standard RESEARCH_TOOLS list for backwards compatibility
 RESEARCH_TOOLS = get_research_tool_definitions()

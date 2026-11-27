@@ -51,6 +51,13 @@ var DefaultWorkerCapabilities = []WorkerCapability{
 			"Assign when the user asks to recall personal preferences, update user rules/profile, remember specific facts, or delete outdated memories.",
 		},
 	},
+	{
+		Name:        "curiosity",
+		Description: "Read-only system discovery, directory & app auditing, keybinding parsing (Hyprland/DMS/Zsh/Kitty), device ecosystem inventory, tech preferences, user calibration questions, and tailored PC workflow suggestions persisted into the Memory Vault.",
+		RoutingRules: []string{
+			"Assign when the user triggers curiosity mode, audit mode, system onboarding, asks what the assistant is curious about, or shares other devices, tech preferences, or workflow habits.",
+		},
+	},
 }
 
 type rawAgentConfig struct {
@@ -159,7 +166,6 @@ func BuildPlannerSystemPrompt(workers []WorkerCapability, promptFilePath string)
 	} else {
 		// Try default location on disk for live editing
 		candidates := []string{
-			"src/orchestrator/manager/prompt.md",
 			"src/orchestrator/planner/manager_prompt.md",
 			"config/prompts/manager_prompt.md",
 		}
@@ -213,21 +219,54 @@ func BuildPlannerSystemPrompt(workers []WorkerCapability, promptFilePath string)
 	return res
 }
 
-// LoadCoreProfileMarkdown dynamically locates and reads the user's core_profile.md on each turn.
+// LoadCoreProfileMarkdown dynamically locates and reads the user's Memory Vault grounding (profile, rules, system info, directories) on each turn.
 func LoadCoreProfileMarkdown() string {
-	var candidates []string
+	var baseDirs []string
 	if envDir := os.Getenv("AI_ASSISTANT_MEMORY_DIR"); envDir != "" {
-		candidates = append(candidates, filepath.Join(envDir, "core_profile.md"))
+		baseDirs = append(baseDirs, envDir)
+	}
+	if sysData, err := os.ReadFile(filepath.Join("config", "system.json")); err == nil {
+		var sysCfg struct {
+			MemoryDir    string `json:"memory_dir"`
+			WorkspaceDir string `json:"workspace_dir"`
+		}
+		if err := json.Unmarshal(sysData, &sysCfg); err == nil {
+			if sysCfg.MemoryDir != "" {
+				baseDirs = append(baseDirs, sysCfg.MemoryDir)
+			} else if sysCfg.WorkspaceDir != "" {
+				baseDirs = append(baseDirs, filepath.Join(sysCfg.WorkspaceDir, "Memory"))
+			}
+		}
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		candidates = append(candidates, filepath.Join(home, ".config", "ai-assistant", "memory", "core_profile.md"))
+		baseDirs = append(baseDirs, filepath.Join(home, ".config", "ai-assistant", "memory"))
 	}
-	candidates = append(candidates,
-		filepath.Join("workspace", "Memory", "core_profile.md"),
-		filepath.Join("Memory", "core_profile.md"),
-	)
-	for _, c := range candidates {
-		if content, err := os.ReadFile(c); err == nil && len(content) > 0 {
+	baseDirs = append(baseDirs, filepath.Join("workspace", "Memory"), "Memory")
+
+	for _, dir := range baseDirs {
+		var parts []string
+		for _, spec := range []struct {
+			file     string
+			maxChars int
+		}{
+			{"profile.md", 3000},
+			{"rules.md", 2000},
+			{"system_info.md", 2500},
+			{"directories.md", 2500},
+		} {
+			p := filepath.Join(dir, spec.file)
+			if content, err := os.ReadFile(p); err == nil && len(strings.TrimSpace(string(content))) > 0 {
+				text := strings.TrimSpace(string(content))
+				if len(text) > spec.maxChars {
+					text = text[:spec.maxChars] + "\n... [truncated]"
+				}
+				parts = append(parts, text)
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, "\n\n")
+		}
+		if content, err := os.ReadFile(filepath.Join(dir, "core_profile.md")); err == nil && len(strings.TrimSpace(string(content))) > 0 {
 			return strings.TrimSpace(string(content))
 		}
 	}

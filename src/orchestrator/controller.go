@@ -1060,11 +1060,6 @@ func (c *Controller) BuildSummarizerPrompt(
 		sb.WriteString("Tasks executed successfully with no textual output.\n")
 	}
 
-	sb.WriteString("\nDirectives:\n")
-	sb.WriteString("Synthesize the results above into a well-structured, clear, and human-readable final response. ")
-	sb.WriteString("Directly answer the user's primary goal using clean markdown formatting (headings, bullet points, code blocks, or tables). ")
-	sb.WriteString("Do not include conversational preamble, filler, or robotic apologies.")
-
 	return sb.String()
 }
 

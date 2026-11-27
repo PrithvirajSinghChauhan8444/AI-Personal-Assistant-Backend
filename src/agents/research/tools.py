@@ -8,7 +8,6 @@ now reside in `src.agents.research.AgentTools.tools`.
 from src.agents.research.AgentTools.tools import (
     RESEARCH_TOOLS,
     RESEARCH_TOOLS_REGISTRY,
-    enrich_prompt_with_tools,
     get_research_local_handlers,
     get_research_tool_definitions,
     get_research_tools,
@@ -21,7 +20,6 @@ from src.agents.research.AgentTools.tools import (
 __all__ = [
     "RESEARCH_TOOLS",
     "RESEARCH_TOOLS_REGISTRY",
-    "enrich_prompt_with_tools",
     "get_research_local_handlers",
     "get_research_tool_definitions",
     "get_research_tools",

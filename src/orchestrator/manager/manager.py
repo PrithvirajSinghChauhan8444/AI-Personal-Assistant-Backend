@@ -72,6 +72,14 @@ DEFAULT_WORKER_SPECS = [
             "Assign when the user asks to recall personal preferences, update user rules/profile, remember specific facts, or delete outdated memories."
         ],
     },
+    {
+        "name": "curiosity",
+        "description": "Read-only system discovery, directory & app auditing, keybinding parsing (Hyprland/DMS/Zsh/Kitty), personality/expectations calibration, and tailored PC workflow suggestions persisted into the Memory Vault.",
+        "routing_rules": [
+            "Assign when the user triggers curiosity mode, audit mode, system onboarding, or asks the assistant to learn their PC, directories, apps, hardware, keybindings, personality, or expectations.",
+            "Assign when the user asks for tailored automation suggestions based on their installed setup."
+        ],
+    },
 ]
 
 
@@ -84,7 +92,7 @@ class ManagerAgent:
     def __init__(
         self,
         config_path: str = "config/agents.json",
-        prompt_path: str = "src/orchestrator/manager/prompt.md",
+        prompt_path: str = "src/orchestrator/planner/manager_prompt.md",
         model_override: Optional[str] = None,
         temperature_override: Optional[float] = None,
     ) -> None:
@@ -219,10 +227,7 @@ class ManagerAgent:
         """Loads the markdown prompt template and formats worker capabilities."""
         candidates = [
             Path(self.prompt_path),
-            Path(__file__).resolve().parent / "prompt.md",
-            _PROJECT_ROOT / "src" / "orchestrator" / "manager" / "prompt.md",
             _PROJECT_ROOT / "src" / "orchestrator" / "planner" / "manager_prompt.md",
-            Path("src/orchestrator/manager/prompt.md"),
             Path("src/orchestrator/planner/manager_prompt.md"),
             _PROJECT_ROOT / "config" / "prompts" / "manager_prompt.md",
             Path("config/prompts/manager_prompt.md"),
@@ -271,10 +276,24 @@ class ManagerAgent:
         return formatted
 
     def _load_core_profile(self) -> str:
-        """Loads User Core Profile from memory layer dynamically on every turn."""
+        """Loads User Profile, Rules, and System Audit grounding from Memory Vault on every turn."""
         try:
             from src.memory.engine import resolve_memory_base_dir
+            from src.memory.vault.vault_manager import VaultManager
+
             base_dir = resolve_memory_base_dir()
+            vault = VaultManager(base_dir)
+            digest = vault.get_compact_grounding_digest(
+                include_system=True,
+                max_profile_chars=3000,
+                max_rules_chars=2000,
+                max_system_chars=2500,
+                max_dirs_chars=2500,
+                max_bindings_chars=1200,
+            )
+            if digest:
+                return digest
+
             profile_path = Path(base_dir) / "core_profile.md"
             if profile_path.is_file():
                 content = profile_path.read_text(encoding="utf-8").strip()
@@ -285,8 +304,11 @@ class ManagerAgent:
 
         # Fallback candidate locations
         candidates = [
+            Path.home() / ".config" / "ai-assistant" / "memory" / "profile.md",
             Path.home() / ".config" / "ai-assistant" / "memory" / "core_profile.md",
+            _PROJECT_ROOT / "workspace" / "Memory" / "profile.md",
             _PROJECT_ROOT / "workspace" / "Memory" / "core_profile.md",
+            _PROJECT_ROOT / "Memory" / "profile.md",
             _PROJECT_ROOT / "Memory" / "core_profile.md",
         ]
         for c in candidates:
