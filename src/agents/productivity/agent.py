@@ -11,6 +11,7 @@ from src.agents.contracts import (
     PipeReaderProtocol,
 )
 from src.agents.engine.react_engine import run_worker_agent
+from src.agents.environment import compose_agent_system_prompt
 from src.agents.productivity.prompts import PRODUCTIVITY_AGENT_PROMPT, get_productivity_prompt
 from src.agents.productivity.tools import PRODUCTIVITY_TOOLS
 from src.models.base import BaseLLMClient
@@ -37,14 +38,15 @@ class ProductivityAgent:
         max_iterations: int = 0,
     ) -> AgentTurnResult:
         """Runs an autonomous execution turn for the productivity worker."""
-        grounding_context = ""
-        if memory_engine and hasattr(memory_engine, "build_grounding_prompt"):
-            grounding_context = memory_engine.build_grounding_prompt()
-
-        full_system_prompt = (
-            f"{self.system_prompt}\n\n{grounding_context}".strip()
-            if grounding_context
-            else self.system_prompt
+        full_system_prompt = compose_agent_system_prompt(
+            base_prompt=self.system_prompt,
+            agent_name="ProductivityAgent",
+            model_client=self.model_client,
+            session_id=session_id,
+            memory_engine=memory_engine,
+            minimal_env=True,
+            include_grounding=True,
+            include_system_grounding=False,
         )
 
         ctx = AgentContext(

@@ -195,13 +195,13 @@ class VaultManager:
     def get_compact_grounding_digest(
         self,
         include_system: bool = True,
-        max_profile_chars: int = 4500,
-        max_rules_chars: int = 2500,
-        max_devices_chars: int = 2000,
-        max_tech_pref_chars: int = 2000,
-        max_system_chars: int = 3500,
-        max_dirs_chars: int = 3000,
-        max_bindings_chars: int = 2000,
+        max_profile_chars: int = 2500,
+        max_rules_chars: int = 1500,
+        max_devices_chars: int = 1000,
+        max_tech_pref_chars: int = 1000,
+        max_system_chars: int = 2000,
+        max_dirs_chars: int = 2000,
+        max_bindings_chars: int = 1200,
     ) -> str:
         """Assembles a token-bounded grounding digest from profile, rules, and system audit files."""
         sections = []

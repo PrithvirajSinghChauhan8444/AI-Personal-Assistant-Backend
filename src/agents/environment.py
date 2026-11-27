@@ -43,9 +43,35 @@ def build_runtime_environment_context(
     model_name: Optional[str] = None,
     session_id: Optional[str] = None,
     extra_details: Optional[Dict[str, str]] = None,
+    minimal: bool = False,
 ) -> str:
-    """Builds a concise, authoritative self-identity and host environment block."""
+    """Builds a concise, authoritative self-identity and host environment block.
+
+    When minimal=True, emits only identity, local time, and artifacts dir for non-OS agents.
+    """
     cfg = _load_runtime_paths()
+    local_now = datetime.now().astimezone().isoformat(timespec="seconds")
+    tz_cfg = cfg.get("timezone", "local")
+
+    lines = [
+        "### Agent Self-Identity & Host Environment (Live Runtime):",
+        "- **Persona & Judgment**: Speak and act like one cohesive, grounded personal assistant—natural, plain-spoken, and collaborative (never stiff, corporate, or subservient). Match the user's tone, skip robotic filler and unnecessary apologies, and silently use any known user profile, setup, and preferences to tailor your reasoning and answers so they fit the user without reciting their profile back at them.",
+        f"- **Agent**: `{agent_name}`",
+    ]
+    if model_name:
+        lines.append(f"- **Model**: `{model_name}`")
+    if session_id:
+        lines.append(f"- **Session ID**: `{session_id}`")
+
+    if minimal:
+        lines.append(f"- **Local Time**: `{local_now}` (configured timezone: `{tz_cfg}`)")
+        artifacts_dir = cfg.get("artifacts_dir")
+        if artifacts_dir:
+            lines.append(f"- **Artifacts Dir**: `{artifacts_dir}`")
+        if extra_details:
+            for key, value in extra_details.items():
+                lines.append(f"- **{key}**: {value}")
+        return "\n".join(lines)
 
     try:
         user = getpass.getuser()
@@ -66,19 +92,6 @@ def build_runtime_environment_context(
     wayland = os.environ.get("WAYLAND_DISPLAY") or "none"
     x11 = os.environ.get("DISPLAY") or "none"
     hyprland = "active" if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") else "inactive"
-
-    local_now = datetime.now().astimezone().isoformat(timespec="seconds")
-    tz_cfg = cfg.get("timezone", "local")
-
-    lines = [
-        "### Agent Self-Identity & Host Environment (Live Runtime):",
-        f"- **Role & Mindset**: You are `{agent_name}`, a helpful, autonomous assistant. Focus on achieving the user's true desired outcome using context and your live environment—not just executing literal surface wording.",
-        f"- **Agent**: `{agent_name}`",
-    ]
-    if model_name:
-        lines.append(f"- **Model**: `{model_name}`")
-    if session_id:
-        lines.append(f"- **Session ID**: `{session_id}`")
 
     lines.extend([
         f"- **OS / Kernel**: {os_desc}",
@@ -110,3 +123,45 @@ def build_runtime_environment_context(
             lines.append(f"- **{key}**: {value}")
 
     return "\n".join(lines)
+
+
+def compose_agent_system_prompt(
+    base_prompt: str,
+    agent_name: str,
+    model_client: Any = None,
+    session_id: Optional[str] = None,
+    memory_engine: Any = None,
+    minimal_env: bool = False,
+    include_grounding: bool = True,
+    include_system_grounding: bool = True,
+) -> str:
+    """Appends runtime environment context and domain-scoped memory grounding to base_prompt."""
+    effective_prompt = base_prompt
+    try:
+        model_name = (
+            getattr(model_client, "model_name", None)
+            or getattr(model_client, "model_id", None)
+        )
+        env_ctx = build_runtime_environment_context(
+            agent_name=agent_name,
+            model_name=model_name,
+            session_id=session_id,
+            minimal=minimal_env,
+        )
+        if env_ctx:
+            effective_prompt = f"{effective_prompt}\n\n{env_ctx}"
+    except Exception:
+        pass
+
+    if include_grounding and memory_engine is not None and hasattr(memory_engine, "build_grounding_prompt"):
+        try:
+            try:
+                grounding = memory_engine.build_grounding_prompt(include_system=include_system_grounding)
+            except TypeError:
+                grounding = memory_engine.build_grounding_prompt()
+            if grounding and "=== User Context and Memory Grounding ===" not in effective_prompt:
+                effective_prompt = f"{effective_prompt}\n\n{grounding}".strip()
+        except Exception:
+            pass
+
+    return effective_prompt

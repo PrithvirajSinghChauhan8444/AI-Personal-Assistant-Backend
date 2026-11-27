@@ -133,9 +133,9 @@ class ReActEngine:
                 if worker_id in _active_workers:
                     _active_workers[worker_id]["current_iteration"] = iterations
 
-                # 2C: Sliding-window context guardrail to prevent context window overflow
+                # 2C: Turn-aligned sliding-window context guardrail to prevent overflow without orphaning tool results
                 if len(messages) > 20:
-                    messages = [messages[0]] + messages[-19:]
+                    messages = _trim_messages_to_window(messages, max_messages=20)
 
                 step_text, tool_chunks = await self._stream_model_turn(ctx, messages, tool_schemas)
                 if step_text:
@@ -398,26 +398,49 @@ class ReActEngine:
         return await self.tool_dispatcher.execute_intents(remote_intents, ctx)
 
 
+def _trim_messages_to_window(
+    messages: List[Dict[str, Any]], max_messages: int = 20
+) -> List[Dict[str, Any]]:
+    """Keeps the initial user message plus the newest turn-aligned suffix within max_messages.
+
+    Never starts the retained tail on a `tool` message so assistant tool_calls and
+    their corresponding tool outputs remain paired.
+    """
+    if len(messages) <= max_messages:
+        return messages
+
+    tail_budget = max(1, max_messages - 1)
+    start_idx = len(messages) - tail_budget
+    while start_idx < len(messages) and messages[start_idx].get("role") == "tool":
+        start_idx += 1
+
+    if start_idx >= len(messages):
+        return [messages[0]]
+    return [messages[0]] + messages[start_idx:]
+
+
 def _build_initial_messages(
     history: List[Dict[str, Any]], user_prompt: str, max_turns: int = 6
 ) -> List[Dict[str, Any]]:
     """Packages prior conversation history as read-only reference instead of raw assistant turns.
 
-    Prevents smaller worker models from anchor-copying an earlier assistant reply
-    (e.g., repeating a previous turn's output) instead of executing the current subtask.
+    Keeps the most recent 2 turns up to 1500 chars (600 chars for older turns) so follow-up
+    references stay resolvable while preventing smaller models from re-answering earlier turns.
     """
     if not history:
         return [{"role": "user", "content": user_prompt}]
 
     recent = history[-max_turns:]
     ref_lines: List[str] = []
-    for msg in recent:
+    recent_cutoff = max(0, len(recent) - 2)
+    for idx, msg in enumerate(recent):
         role = str(msg.get("role", "unknown")).strip()
         content = str(msg.get("content", "")).strip()
         if not content:
             continue
-        if len(content) > 600:
-            content = content[:597] + "..."
+        char_limit = 1500 if idx >= recent_cutoff else 600
+        if len(content) > char_limit:
+            content = content[: char_limit - 3] + "..."
         ref_lines.append(f"- [{role}]: {content}")
 
     if not ref_lines:
@@ -425,7 +448,7 @@ def _build_initial_messages(
 
     packaged_prompt = (
         "[Prior Conversation Reference — READ ONLY. Do NOT repeat, mimic, or re-answer "
-        "previous turns. Execute ONLY the Current Subtask below.]\n"
+        "previous turns. Use this context to resolve references for the Current Subtask below.]\n"
         + "\n".join(ref_lines)
         + "\n\n[Current Subtask — Complete this end-to-end before replying]\n"
         + user_prompt

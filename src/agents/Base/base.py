@@ -36,6 +36,8 @@ class BaseAgent:
     """Standard base class for Layer 6 Specialist Worker Agents."""
 
     agent_type: Optional[Union[AgentType, str]] = None
+    include_system_grounding: bool = True
+    minimal_runtime_context: bool = False
 
     def __init__(
         self,
@@ -53,6 +55,8 @@ class BaseAgent:
         pipe_emitter: Optional[PipeEmitterProtocol] = None,
         pipe_reader: Optional[PipeReaderProtocol] = None,
         mcp_client: Optional[Union[MCPClientProtocol, Any]] = None,
+        include_system_grounding: Optional[bool] = None,
+        minimal_runtime_context: Optional[bool] = None,
         **kwargs: Any,
     ) -> None:
         if model_client is None:
@@ -67,6 +71,16 @@ class BaseAgent:
         self._max_iterations = max(0, max_iterations)
         self._metadata = dict(metadata or {})
         self.tool_dispatcher = tool_dispatcher
+        self._include_system_grounding = (
+            bool(include_system_grounding)
+            if include_system_grounding is not None
+            else bool(getattr(self.__class__, "include_system_grounding", True))
+        )
+        self._minimal_runtime_context = (
+            bool(minimal_runtime_context)
+            if minimal_runtime_context is not None
+            else bool(getattr(self.__class__, "minimal_runtime_context", False))
+        )
 
         # 1. Identity Resolution
         raw_type = agent_type or getattr(self.__class__, "agent_type", None) or infer_agent_name(self.__class__.__name__)
@@ -217,28 +231,18 @@ class BaseAgent:
     ) -> AgentContext:
         local_handlers = getattr(self, "local_handlers", {})
         base_prompt = self.get_system_prompt()
-        try:
-            from src.agents.environment import build_runtime_environment_context
-            model_name = (
-                getattr(self._model_client, "model_name", None)
-                or getattr(self._model_client, "model_id", None)
-            )
-            env_ctx = build_runtime_environment_context(
-                agent_name=self.agent_name,
-                model_name=model_name,
-                session_id=session_id,
-            )
-            effective_prompt = f"{base_prompt}\n\n{env_ctx}" if env_ctx else base_prompt
-        except Exception:
-            effective_prompt = base_prompt
+        from src.agents.environment import compose_agent_system_prompt
 
-        if self._memory_engine is not None and hasattr(self._memory_engine, "build_grounding_prompt"):
-            try:
-                grounding = self._memory_engine.build_grounding_prompt()
-                if grounding and "=== User Context and Memory Grounding ===" not in effective_prompt:
-                    effective_prompt = f"{effective_prompt}\n\n{grounding}".strip()
-            except Exception:
-                pass
+        effective_prompt = compose_agent_system_prompt(
+            base_prompt=base_prompt,
+            agent_name=self.agent_name,
+            model_client=self._model_client,
+            session_id=session_id,
+            memory_engine=self._memory_engine,
+            minimal_env=self._minimal_runtime_context,
+            include_grounding=True,
+            include_system_grounding=self._include_system_grounding,
+        )
 
         return ContextBuilder.build(
             session_id=session_id,

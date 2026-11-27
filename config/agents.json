@@ -8,7 +8,7 @@
   "curiosity": {
     "config_path": "src/agents/curiosity/curiosity_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash",
+    "model_override": "google:gemini-2.5-flash",
     "temperature": 0.2
   },
   "manager": {
@@ -22,26 +22,26 @@
   "memory": {
     "config_path": "src/agents/memory/memory_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash-lite"
+    "model_override": "google:gemini-2.5-flash"
   },
   "productivity": {
     "config_path": "src/agents/productivity/productivity_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash-lite"
+    "model_override": "google:gemini-2.5-flash"
   },
   "research": {
     "config_path": "src/agents/research/research_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash"
+    "model_override": "google:gemini-2.5-flash"
   },
   "summarizer": {
     "config_path": "src/agents/summarizer/summarizer_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash-lite"
+    "model_override": "google:gemini-2.5-flash"
   },
   "system": {
     "config_path": "src/agents/system/system_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash"
+    "model_override": "google:gemini-2.5-flash"
   }
 }

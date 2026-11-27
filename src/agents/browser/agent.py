@@ -13,6 +13,7 @@ from src.agents.contracts import (
     PipeReaderProtocol,
 )
 from src.agents.engine.react_engine import run_worker_agent
+from src.agents.environment import compose_agent_system_prompt
 from src.models.base import BaseLLMClient
 
 
@@ -37,12 +38,23 @@ class BrowserAgent:
         max_iterations: int = 0,
     ) -> AgentTurnResult:
         """Runs an autonomous execution turn for the browser worker."""
+        effective_prompt = compose_agent_system_prompt(
+            base_prompt=self.system_prompt,
+            agent_name="BrowserAgent",
+            model_client=self.model_client,
+            session_id=session_id,
+            memory_engine=memory_engine,
+            minimal_env=True,
+            include_grounding=True,
+            include_system_grounding=False,
+        )
+
         ctx = AgentContext(
             session_id=session_id,
             turn_id=turn_id,
             agent_type=self.agent_type,
             user_prompt=prompt,
-            system_prompt=self.system_prompt,
+            system_prompt=effective_prompt,
             conversation_history=history or [],
             available_tools=self.tools,
             max_iterations=max_iterations,

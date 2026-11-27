@@ -14,6 +14,7 @@ from src.agents.contracts import (
     ToolDefinition,
 )
 from src.agents.engine.react_engine import run_worker_agent
+from src.agents.environment import compose_agent_system_prompt
 from src.agents.memory.prompts import (
     MEMORY_AGENT_PROMPT,
     get_memory_prompt,
@@ -59,11 +60,16 @@ class MemoryAgent:
         """Runs an autonomous execution turn for the memory worker."""
         active_memory = memory_engine or self.memory_engine
 
-        grounding_context = ""
-        if active_memory and hasattr(active_memory, "build_grounding_prompt"):
-            grounding_context = active_memory.build_grounding_prompt()
-
-        full_system_prompt = f"{self.system_prompt}\n\n{grounding_context}".strip()
+        full_system_prompt = compose_agent_system_prompt(
+            base_prompt=self.system_prompt,
+            agent_name="MemoryAgent",
+            model_client=self.model_client,
+            session_id=session_id,
+            memory_engine=active_memory,
+            minimal_env=True,
+            include_grounding=True,
+            include_system_grounding=False,
+        )
 
         ctx = AgentContext(
             session_id=session_id,

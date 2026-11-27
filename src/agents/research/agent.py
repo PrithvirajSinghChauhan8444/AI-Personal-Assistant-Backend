@@ -22,6 +22,9 @@ from src.models.base import BaseLLMClient
 class ResearchAgent(BaseAgent):
     """Specialized worker for deep research, web searches, fact-checking, and memory notes."""
 
+    include_system_grounding = False
+    minimal_runtime_context = True
+
     def __init__(
         self,
         model_client: BaseLLMClient,
