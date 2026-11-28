@@ -6,20 +6,16 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronUp,
-  Compass,
   FolderArchive,
-  FolderOpen,
-  Globe,
   Home,
-  Mail,
   Plug,
   Settings,
   ShieldCheck,
-  Sparkles,
   Sun,
   X,
 } from 'lucide-react';
 import { Me2Emblem } from '../ui/Me2Emblem';
+import { HelperAvatar } from '../ui/HelperAvatar';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import type { HelperId } from '../../types/agent';
 import type { NavRoute } from '../../types/navigation';
@@ -97,12 +93,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
   const quickHelpers: {
     id: HelperId;
     label: string;
-    icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: 'productivity', label: 'Inbox & Schedule', icon: Mail },
-    { id: 'system', label: 'Files & Desktop', icon: FolderOpen },
-    { id: 'research', label: 'Web & Research', icon: Compass },
-    { id: 'browser', label: 'Web Errands', icon: Globe },
+    { id: 'productivity', label: 'Inbox & Schedule' },
+    { id: 'system', label: 'Files & Desktop' },
+    { id: 'research', label: 'Web & Research' },
+    { id: 'browser', label: 'Web Errands' },
   ];
 
   return (
@@ -186,20 +181,17 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
 
           {helpersOpen && (
             <div className="me2-animate-view mt-1 space-y-0.5">
-              {quickHelpers.map((helper) => {
-                const Icon = helper.icon;
-                return (
-                  <button
-                    key={helper.id}
-                    type="button"
-                    onClick={() => handleQuickHelper(helper.id)}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-[13px] font-medium text-[#545B68] transition-colors hover:bg-[#EFF1F5] hover:text-[#12151C] cursor-pointer"
-                  >
-                    <Icon className="h-4 w-4 shrink-0 text-[#6A7180]" aria-hidden="true" />
-                    <span className="truncate">{helper.label}</span>
-                  </button>
-                );
-              })}
+              {quickHelpers.map((helper) => (
+                <button
+                  key={helper.id}
+                  type="button"
+                  onClick={() => handleQuickHelper(helper.id)}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-[13px] font-medium text-[#545B68] transition-colors hover:bg-[#EFF1F5] hover:text-[#12151C] cursor-pointer"
+                >
+                  <HelperAvatar helperId={helper.id} size="xs" />
+                  <span className="truncate">{helper.label}</span>
+                </button>
+              ))}
               <button
                 type="button"
                 onClick={() => handleNavClick('helpers')}
@@ -209,7 +201,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
                     : 'font-medium text-[#545B68] hover:bg-[#EFF1F5] hover:text-[#12151C]'
                 }`}
               >
-                <Sparkles className="h-4 w-4 shrink-0 text-[#6A7180]" aria-hidden="true" />
+                <HelperAvatar helperId="auto" size="xs" />
                 <span className="truncate">All helpers</span>
               </button>
             </div>

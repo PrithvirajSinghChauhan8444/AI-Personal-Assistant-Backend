@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, FileCode2, HelpCircle, Plus, Save } from 'lucide-react';
+import { Check, FileCode2, Plus, Save } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -284,8 +284,13 @@ export const MemoryVaultView: React.FC = () => {
             {curiosityQuestions.map((item) => (
               <Card key={item.id} className="bg-white">
                 <div className="flex items-start gap-3">
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#EEECFC] text-[#4B42B2]">
-                    <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                  <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF5F7]">
+                    <img
+                      src="/icons/helper-curiosity.png"
+                      alt=""
+                      aria-hidden="true"
+                      className="h-6 w-6 object-contain"
+                    />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">

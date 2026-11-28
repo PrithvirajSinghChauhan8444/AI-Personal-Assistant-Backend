@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, CheckSquare, Plus, X } from 'lucide-react';
+import { Check, Plus, X } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -35,7 +35,12 @@ export const TasksWidget: React.FC<TasksWidgetProps> = ({
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <CheckSquare className="h-4 w-4 text-[#116B45]" aria-hidden="true" />
+            <img
+              src="/icons/tasks-widget.png"
+              alt=""
+              aria-hidden="true"
+              className="h-5 w-5 object-contain"
+            />
             <h2 className="text-sm font-semibold text-[#12151C]">
               Google Tasks
             </h2>

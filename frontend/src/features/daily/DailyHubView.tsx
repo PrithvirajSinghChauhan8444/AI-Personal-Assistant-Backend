@@ -1,11 +1,5 @@
 import React from 'react';
-import {
-  CalendarClock,
-  Inbox,
-  RefreshCw,
-  ShieldAlert,
-  Sparkles,
-} from 'lucide-react';
+import { RefreshCw, ShieldAlert } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -67,8 +61,13 @@ export const DailyHubView: React.FC = () => {
         <div className="mt-5 grid grid-cols-1 gap-3.5 sm:grid-cols-3">
           <Card padding="sm" className="bg-white">
             <div className="flex items-center justify-between">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#E8F3FF] text-[#1D5BA3]">
-                <Inbox className="h-4 w-4" aria-hidden="true" />
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#E8F3FF]">
+                <img
+                  src="/icons/starter-inbox.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="h-6 w-6 object-contain"
+                />
               </span>
               <Badge tone="iris">Mail Watcher On</Badge>
             </div>
@@ -82,8 +81,13 @@ export const DailyHubView: React.FC = () => {
 
           <Card padding="sm" className="bg-white">
             <div className="flex items-center justify-between">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#E6F6EE] text-[#116B45]">
-                <CalendarClock className="h-4 w-4" aria-hidden="true" />
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#E6F6EE]">
+                <img
+                  src="/icons/calendar-widget.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="h-6 w-6 object-contain"
+                />
               </span>
               <Badge tone="emerald">Google Synced</Badge>
             </div>
@@ -97,8 +101,13 @@ export const DailyHubView: React.FC = () => {
 
           <Card padding="sm" className="bg-white">
             <div className="flex items-center justify-between">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#FEF3DC] text-[#9A5D07]">
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#FEF3DC]">
+                <img
+                  src="/icons/shield-approval.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="h-6 w-6 object-contain"
+                />
               </span>
               <Badge tone={pendingApprovalCount > 0 ? 'amber' : 'emerald'}>
                 {pendingApprovalCount > 0 ? 'Action Ready' : 'All Clear'}

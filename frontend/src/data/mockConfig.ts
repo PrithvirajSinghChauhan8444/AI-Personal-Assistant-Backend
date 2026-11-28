@@ -63,6 +63,13 @@ export const INITIAL_APP_CONFIG: AppConfig = {
     curiosity: 'google:gemini-3.5-flash',
     summarizer: 'google:gemini-3.5-flash-lite',
   },
+  agentAppearance: {
+    globalPack: 'spirit_totems',
+    globalShape: 'circle',
+    showSeatedCompanion: true,
+    followActiveHelper: true,
+    perHelper: {},
+  },
   safetyRules: [
     {
       id: 'rule-read-email',

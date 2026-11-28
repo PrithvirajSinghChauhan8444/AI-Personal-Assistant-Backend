@@ -19,7 +19,11 @@ import {
   INITIAL_TASKS,
 } from '../data/mockSchedule';
 import { INITIAL_SESSIONS } from '../data/mockSessions';
-import type { HelperId } from '../types/agent';
+import type {
+  AgentAppearanceSettings,
+  HelperId,
+  HelperVisualConfig,
+} from '../types/agent';
 import type { ChatSession, PlanStepStatus, SessionFilterTab } from '../types/chat';
 import type { AppConfig, SafetyMode } from '../types/config';
 import type { EvalSuite } from '../types/evals';
@@ -135,6 +139,9 @@ interface WorkspaceContextValue {
   setSafetyMode: (mode: SafetyMode) => void;
   toggleSafetyRule: (ruleId: string) => void;
   setHelperModel: (helperId: HelperId, model: string) => void;
+  updateAgentAppearance: (patch: Partial<AgentAppearanceSettings>) => void;
+  updateHelperVisual: (helperId: HelperId, patch: Partial<HelperVisualConfig>) => void;
+  resetAgentAppearance: () => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -526,6 +533,39 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     }));
   };
 
+  const updateAgentAppearance = (patch: Partial<AgentAppearanceSettings>) => {
+    setConfig((prev) => ({
+      ...prev,
+      agentAppearance: { ...prev.agentAppearance, ...patch },
+    }));
+  };
+
+  const updateHelperVisual = (
+    helperId: HelperId,
+    patch: Partial<HelperVisualConfig>
+  ) => {
+    setConfig((prev) => ({
+      ...prev,
+      agentAppearance: {
+        ...prev.agentAppearance,
+        perHelper: {
+          ...prev.agentAppearance.perHelper,
+          [helperId]: {
+            ...prev.agentAppearance.perHelper[helperId],
+            ...patch,
+          },
+        },
+      },
+    }));
+  };
+
+  const resetAgentAppearance = () => {
+    setConfig((prev) => ({
+      ...prev,
+      agentAppearance: INITIAL_APP_CONFIG.agentAppearance,
+    }));
+  };
+
   return (
     <WorkspaceContext.Provider
       value={{
@@ -596,6 +636,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         setSafetyMode,
         toggleSafetyRule,
         setHelperModel,
+        updateAgentAppearance,
+        updateHelperVisual,
+        resetAgentAppearance,
       }}
     >
       {children}

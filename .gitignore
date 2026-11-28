@@ -38,6 +38,7 @@ not_comit_archive
 /models/
 *.wav
 *.png
+!frontend/public/icons/*.png
 reference/
 
 # Go build artifacts

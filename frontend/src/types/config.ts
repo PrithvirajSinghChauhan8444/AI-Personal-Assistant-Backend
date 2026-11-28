@@ -1,4 +1,4 @@
-import type { HelperId } from './agent';
+import type { AgentAppearanceSettings, HelperId } from './agent';
 import type { RiskLevel } from './chat';
 
 export type SafetyMode = 'supervised' | 'read_only' | 'trusted';
@@ -39,6 +39,7 @@ export interface AppConfig {
   ollamaModel: string;
   proactiveMailWatcher: boolean;
   helperModels: Partial<Record<HelperId, string>>;
+  agentAppearance: AgentAppearanceSettings;
   safetyRules: SafetyPolicyRule[];
   connectedAccounts: ConnectedAccount[];
 }

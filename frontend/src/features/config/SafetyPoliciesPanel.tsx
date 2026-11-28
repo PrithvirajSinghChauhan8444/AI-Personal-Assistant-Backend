@@ -1,5 +1,4 @@
 import React from 'react';
-import { ShieldCheck } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Card } from '../../components/ui/Card';
 import { Switch } from '../../components/ui/Switch';
@@ -31,7 +30,12 @@ export const SafetyPoliciesPanel: React.FC = () => {
     <div className="space-y-5">
       <Card className="bg-white">
         <div className="flex items-center gap-2">
-          <ShieldCheck className="h-4.5 w-4.5 text-[#116B45]" aria-hidden="true" />
+          <img
+            src="/icons/shield-approval.png"
+            alt=""
+            aria-hidden="true"
+            className="h-5 w-5 object-contain"
+          />
           <h3 className="text-sm font-semibold text-[#12151C]">
             Zero-Trust Approval Mode
           </h3>

@@ -4,8 +4,6 @@ import {
   Check,
   Mic,
   Paperclip,
-  Shield,
-  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -14,6 +12,7 @@ import { HELPER_MAP, SPECIALIST_HELPERS } from '../../data/helpers';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import type { HelperId } from '../../types/agent';
 import type { SafetyMode } from '../../types/config';
+import { SeatedCompanion } from './SeatedCompanion';
 
 const SAMPLE_ATTACHMENTS = [
   'Electric_Bill_Nov.pdf',
@@ -246,8 +245,11 @@ export const CommandComposer: React.FC = () => {
           onChange={handlePickFiles}
         />
 
+        {/* Perched Desk-Bot Companion (inspired by tomodachi_pet.jpeg) */}
+        <SeatedCompanion />
+
         {/* Floating Composer Box */}
-        <div className="rounded-[22px] border border-[#E5E8EE] bg-white px-4 pb-3 pt-3.5 shadow-[0_6px_22px_rgba(18,21,28,0.05)] transition-colors focus-within:border-[#C5CCD9]">
+        <div className="relative z-20 rounded-[22px] border border-[#E5E8EE] bg-white px-4 pb-3 pt-3.5 shadow-[0_6px_22px_rgba(18,21,28,0.05)] transition-colors focus-within:border-[#C5CCD9]">
           <div className="flex items-start gap-2.5">
             <Sparkles
               className="mt-1 h-4 w-4 shrink-0 text-[#767D8A]"
@@ -307,7 +309,7 @@ export const CommandComposer: React.FC = () => {
                 }
                 className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#E5E8EE] bg-[#F8F9FB] px-2.5 sm:px-3 text-xs font-medium text-[#545B68] transition-colors hover:border-[#D3D8E2] hover:bg-[#F0F2F5] hover:text-[#12151C] cursor-pointer"
               >
-                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                <HelperAvatar helperId={selectedHelper} size="xs" />
                 <span>{activeHelper.shortLabel}</span>
               </button>
 
@@ -318,7 +320,12 @@ export const CommandComposer: React.FC = () => {
                 }
                 className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#E5E8EE] bg-[#F8F9FB] px-2.5 sm:px-3 text-xs font-medium text-[#545B68] transition-colors hover:border-[#D3D8E2] hover:bg-[#F0F2F5] hover:text-[#12151C] cursor-pointer"
               >
-                <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                <img
+                  src="/icons/shield-approval.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="h-4 w-4 object-contain"
+                />
                 <span>{SAFETY_LABELS[config.safetyMode]}</span>
               </button>
             </div>

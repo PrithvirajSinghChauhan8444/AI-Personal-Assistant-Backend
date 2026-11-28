@@ -3,6 +3,7 @@ import { ArrowRight } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Card } from '../../components/ui/Card';
 import { HelperAvatar } from '../../components/ui/HelperAvatar';
+import { useWorkspace } from '../../state/WorkspaceContext';
 import type { SpecialistHelper } from '../../types/agent';
 
 interface HelperDetailCardProps {
@@ -16,6 +17,11 @@ export const HelperDetailCard: React.FC<HelperDetailCardProps> = ({
   configuredModel,
   onTryPrompt,
 }) => {
+  const { config } = useWorkspace();
+  const displayName =
+    config.agentAppearance.perHelper[helper.id]?.customName?.trim() ||
+    helper.name;
+
   return (
     <Card className="flex flex-col justify-between bg-white">
       <div>
@@ -24,7 +30,7 @@ export const HelperDetailCard: React.FC<HelperDetailCardProps> = ({
             <HelperAvatar helperId={helper.id} size="md" />
             <div>
               <h3 className="text-[15px] font-semibold text-[#12151C]">
-                {helper.name}
+                {displayName}
               </h3>
               <span className="font-mono text-[11px] text-[#767D8A]">
                 {helper.handle}

@@ -4,11 +4,13 @@ import { Switch } from '../../components/ui/Switch';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import type { ConfigTab } from '../../types/navigation';
 import { AccountsPanel } from './AccountsPanel';
+import { AvatarSettingsPanel } from './AvatarSettingsPanel';
 import { ModelSettingsPanel } from './ModelSettingsPanel';
 import { SafetyPoliciesPanel } from './SafetyPoliciesPanel';
 
 const TABS: { id: ConfigTab; label: string }[] = [
   { id: 'general', label: 'General' },
+  { id: 'avatars', label: 'Agent Avatars' },
   { id: 'models', label: 'AI Models' },
   { id: 'safety', label: 'Safety & Approvals' },
   { id: 'accounts', label: 'Accounts' },
@@ -114,6 +116,7 @@ export const ConfigView: React.FC = () => {
             </div>
           )}
 
+          {configTab === 'avatars' && <AvatarSettingsPanel />}
           {configTab === 'models' && <ModelSettingsPanel />}
           {configTab === 'safety' && <SafetyPoliciesPanel />}
           {configTab === 'accounts' && <AccountsPanel />}

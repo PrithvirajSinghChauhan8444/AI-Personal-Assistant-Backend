@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, Clock, MapPin, Plus, Trash2, X } from 'lucide-react';
+import { Clock, MapPin, Plus, Trash2, X } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -59,7 +59,12 @@ export const CalendarWidget: React.FC<CalendarWidgetProps> = ({
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Calendar className="h-4 w-4 text-[#1D5BA3]" aria-hidden="true" />
+            <img
+              src="/icons/calendar-widget.png"
+              alt=""
+              aria-hidden="true"
+              className="h-5 w-5 object-contain"
+            />
             <h2 className="text-sm font-semibold text-[#12151C]">
               Google Calendar
             </h2>

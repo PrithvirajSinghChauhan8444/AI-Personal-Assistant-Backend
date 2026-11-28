@@ -12,6 +12,6 @@ export type NavRoute =
 
 export type HistoryPanelMode = 'compact' | 'expanded' | 'collapsed';
 
-export type ConfigTab = 'general' | 'models' | 'safety' | 'accounts';
+export type ConfigTab = 'general' | 'avatars' | 'models' | 'safety' | 'accounts';
 
 export type MemoryTab = 'entries' | 'vault' | 'curiosity';

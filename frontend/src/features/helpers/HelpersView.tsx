@@ -1,5 +1,5 @@
 import React from 'react';
-import { Settings } from 'lucide-react';
+import { Palette, Settings } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { SPECIALIST_HELPERS } from '../../data/helpers';
 import { useWorkspace } from '../../state/WorkspaceContext';
@@ -20,17 +20,30 @@ export const HelpersView: React.FC = () => {
               Me2 coordinates these focused helpers behind the scenes—or you can launch one directly in a click.
             </p>
           </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              setConfigTab('models');
-              setActiveRoute('config');
-            }}
-          >
-            <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-            Configure models
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setConfigTab('avatars');
+                setActiveRoute('config');
+              }}
+            >
+              <Palette className="h-3.5 w-3.5" aria-hidden="true" />
+              Customize avatars
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setConfigTab('models');
+                setActiveRoute('config');
+              }}
+            >
+              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+              Configure models
+            </Button>
+          </div>
         </header>
 
         <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
