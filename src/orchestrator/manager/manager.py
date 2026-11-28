@@ -80,6 +80,13 @@ DEFAULT_WORKER_SPECS = [
             "Assign when the user asks for tailored automation suggestions based on their installed setup."
         ],
     },
+    {
+        "name": "config",
+        "description": "Assistant self-configuration and control plane: inspecting and enabling/disabling specialist agents, changing agent LLM models/parameters, toggling registered tools, and inspecting or updating safe runtime settings in config/system.json.",
+        "routing_rules": [
+            "Assign when the user asks to enable/disable an agent or worker, list agents or models, change an agent's model/temperature, toggle a tool on/off, or inspect/change assistant runtime configuration.",
+        ],
+    },
 ]
 
 

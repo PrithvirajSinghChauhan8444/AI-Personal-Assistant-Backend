@@ -6,9 +6,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"sync"
 	"time"
 )
+
+// ToolStatusInfo represents a registered tool's metadata along with its runtime enabled state.
+type ToolStatusInfo struct {
+	Name               string    `json:"name"`
+	Category           string    `json:"category"`
+	Description        string    `json:"description"`
+	Risk               RiskLevel `json:"risk"`
+	RequiredCapability string    `json:"required_capability"`
+	Enabled            bool      `json:"enabled"`
+}
 
 // RegisteredTool binds an executable tool to its runtime enabled toggle.
 type RegisteredTool struct {
@@ -175,6 +186,29 @@ func (r *ToolRegistry) GetTool(toolName string) (Tool, bool) {
 		return nil, false
 	}
 	return reg.Tool, true
+}
+
+// ListToolStatuses returns all registered tools and their current enabled state, sorted by name.
+func (r *ToolRegistry) ListToolStatuses() []ToolStatusInfo {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	list := make([]ToolStatusInfo, 0, len(r.tools))
+	for _, reg := range r.tools {
+		meta := reg.Tool.Metadata()
+		list = append(list, ToolStatusInfo{
+			Name:               meta.Name,
+			Category:           meta.Category,
+			Description:        meta.Description,
+			Risk:               meta.Risk,
+			RequiredCapability: meta.RequiredCapability,
+			Enabled:            reg.Enabled,
+		})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].Name < list[j].Name
+	})
+	return list
 }
 
 // GetActiveTools returns metadata for enabled tools, filtered by granted capabilities.

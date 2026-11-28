@@ -70,7 +70,7 @@ func NewTUIAdapter(gw *gateway.Gateway, in io.Reader, out io.Writer, sessionID s
 		}
 	}
 	if len(agents) == 0 {
-		agents = []string{"system", "browser", "research", "productivity", "memory", "curiosity"}
+		agents = []string{"system", "browser", "research", "productivity", "memory", "curiosity", "config"}
 	}
 
 	engine := NewSuggestionEngine(agents)
@@ -912,7 +912,7 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 			"- `/status` — System vitals and memory usage",
 			"- `/session` — Active session ID, agent, and model",
 			"- `/agents` — List registered agents and models",
-			"- `/switch <agent>` — Focus on agent (`browser`, `system`, `curiosity`, `auto`)",
+			"- `/switch <agent>` — Focus on agent (`browser`, `system`, `curiosity`, `config`, `auto`)",
 			"- `/agent model <id> <model>` — Assign model for an agent",
 			"- `/models` — Fetch available Google GenAI models",
 			"- `/daemons` · `/daemon start|stop|restart <name>` — Manage daemons",

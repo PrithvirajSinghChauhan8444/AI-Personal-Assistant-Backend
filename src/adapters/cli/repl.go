@@ -387,7 +387,7 @@ func (r *TerminalREPL) handleSwitchAgentCommand(target string) {
 		}
 		ag, ok := catalog.Agents[clean]
 		if !ok {
-			fmt.Fprintf(r.out, "%s Unknown agent %q. Available: system, browser, research, productivity, memory, curiosity, manager\n",
+			fmt.Fprintf(r.out, "%s Unknown agent %q. Available: system, browser, research, productivity, memory, curiosity, config, manager\n",
 				ErrorStyle.Render("❌"), clean)
 			return
 		}

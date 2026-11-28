@@ -82,6 +82,7 @@ func normalizeAgentTarget(agentID string) (string, error) {
 	if cleanID == "auto" || cleanID == "manager" || cleanID == "none" || cleanID == "" {
 		return "", nil
 	}
+	validAgents := resolveValidAgents()
 	if !slices.Contains(validAgents, cleanID) {
 		return "", fmt.Errorf("unknown agent %q. Valid agents: %s", agentID, strings.Join(validAgents, ", "))
 	}

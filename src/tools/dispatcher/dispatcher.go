@@ -10,6 +10,7 @@ import (
 	"assistant/src/mcp"
 	"assistant/src/tools"
 	"assistant/src/tools/browser"
+	configtools "assistant/src/tools/config"
 	"assistant/src/tools/fs"
 	"assistant/src/tools/git"
 	"assistant/src/tools/hyprland"
@@ -85,12 +86,23 @@ func RegisterAllTools(registry *tools.ToolRegistry, configDir string) error {
 	allTools = append(allTools, browser.GetAllBrowserTools(nil)...)
 	allTools = append(allTools, hyprland.GetAllHyprlandTools()...)
 
-	for _, t := range allTools {
+	return registerToolSlice(registry, allTools)
+}
+
+// RegisterConfigTools registers self-configuration tools bound to the live control plane.
+func RegisterConfigTools(registry *tools.ToolRegistry, deps configtools.Dependencies) error {
+	if registry == nil {
+		return fmt.Errorf("registry cannot be nil")
+	}
+	return registerToolSlice(registry, configtools.GetAllConfigTools(deps))
+}
+
+func registerToolSlice(registry *tools.ToolRegistry, toolList []tools.Tool) error {
+	for _, t := range toolList {
 		if err := registry.Register(t); err != nil {
 			return fmt.Errorf("failed to register tool %q: %w", t.Metadata().Name, err)
 		}
 	}
-
 	return nil
 }
 

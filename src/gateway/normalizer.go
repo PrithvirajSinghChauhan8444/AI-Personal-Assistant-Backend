@@ -3,12 +3,17 @@ package gateway
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"assistant/src/orchestrator/manifest"
 )
 
 var (
@@ -73,15 +78,47 @@ func (e *GatewayError) Is(target error) bool {
 	return e.Code == t.Code
 }
 
-// Recognized agents in the system architecture.
-var validAgents = []string{
+// Core recognized agents in the system architecture (extended dynamically from config/agents.json).
+var baseValidAgents = []string{
 	"system",
 	"browser",
 	"research",
 	"productivity",
 	"memory",
 	"curiosity",
+	"config",
 	"manager",
+}
+
+func resolveValidAgents() []string {
+	seen := make(map[string]bool, len(baseValidAgents)+4)
+	agents := make([]string, 0, len(baseValidAgents)+4)
+	for _, id := range baseValidAgents {
+		seen[id] = true
+		agents = append(agents, id)
+	}
+
+	cfgPath := manifest.ResolvePath("config/agents.json")
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return agents
+	}
+	var raw map[string]interface{}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return agents
+	}
+
+	var extras []string
+	for id := range raw {
+		clean := strings.ToLower(strings.TrimSpace(id))
+		if clean == "" || clean == "summarizer" || seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		extras = append(extras, clean)
+	}
+	sort.Strings(extras)
+	return append(agents, extras...)
 }
 
 // Regular expressions for validation.
@@ -293,6 +330,7 @@ func validateDirectTarget(existing string) (string, error) {
 	if trimmed == "" || trimmed == "auto" {
 		return "auto", nil
 	}
+	validAgents := resolveValidAgents()
 	if !slices.Contains(validAgents, trimmed) {
 		return "", &GatewayError{
 			Code:    "ERR_UNKNOWN_AGENT",
@@ -357,6 +395,7 @@ func validateAgentToken(token string) (string, error) {
 	}
 
 	agentName := strings.ToLower(strings.TrimPrefix(token, "@"))
+	validAgents := resolveValidAgents()
 	if !slices.Contains(validAgents, agentName) {
 		return "", &GatewayError{
 			Code:    "ERR_UNKNOWN_AGENT",
@@ -381,6 +420,7 @@ func parseFlagSyntax(prompt string) (string, string, error) {
 	}
 
 	agentName := strings.ToLower(tokens[0])
+	validAgents := resolveValidAgents()
 	if !slices.Contains(validAgents, agentName) {
 		return "", "", &GatewayError{
 			Code:    "ERR_UNKNOWN_AGENT",

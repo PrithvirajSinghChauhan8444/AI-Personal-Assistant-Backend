@@ -17,6 +17,8 @@ import (
 var (
 	// ErrCannotDisableManager is returned when attempting to disable the core manager agent.
 	ErrCannotDisableManager = errors.New("cannot disable manager: manager is a protected core agent")
+	// ErrCannotDisableConfig is returned when attempting to disable the core config agent.
+	ErrCannotDisableConfig = errors.New("cannot disable config: config is a protected core agent")
 	// ErrAgentNotFound is returned when an agent is not registered in config/agents.json.
 	ErrAgentNotFound = errors.New("agent not found in catalog")
 )
@@ -59,7 +61,7 @@ func (g *Gateway) GetAgentCatalog() (*AgentCatalogSnapshot, error) {
 			snapshot.DisabledAgents++
 		}
 
-		isCore := cleanID == "manager"
+		isCore := cleanID == "manager" || cleanID == "config"
 		displayName := strings.ToUpper(cleanID[:1]) + cleanID[1:]
 		assignedModel := "default"
 		if m, ok := cfg["model"].(string); ok && m != "" {
@@ -120,6 +122,9 @@ func (g *Gateway) SetAgentStatus(agentID string, enabled bool) error {
 	cleanID := strings.ToLower(strings.TrimSpace(agentID))
 	if cleanID == "manager" && !enabled {
 		return ErrCannotDisableManager
+	}
+	if cleanID == "config" && !enabled {
+		return ErrCannotDisableConfig
 	}
 
 	catalogMu.Lock()

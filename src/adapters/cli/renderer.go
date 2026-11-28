@@ -43,6 +43,8 @@ func AgentBadge(agent string) string {
 		color = lipgloss.Color("#EC4899") // Hot Pink / Fuchsia
 	case "curiosity", "curiosityagent":
 		color = lipgloss.Color("#14B8A6") // Teal
+	case "config", "configagent":
+		color = lipgloss.Color("#06B6D4") // Cyan-500
 	case "orchestrator":
 		color = lipgloss.Color("#FB923C") // Orange
 	case "cli":
@@ -96,6 +98,7 @@ func RenderHelp() string {
 	builder.WriteString("  @productivity <task>           - Invoke Productivity Agent for email/calendar\n")
 	builder.WriteString("  @memory <task>                 - Invoke Memory Agent for personal memory & rules\n")
 	builder.WriteString("  @curiosity <scope/answer>      - Invoke Curiosity Agent for system audit & calibration\n")
+	builder.WriteString("  @config <request>              - Invoke Config Agent to manage agents, models, tools & settings\n")
 	builder.WriteString("  <query>                        - Auto-routed or sent to currently switched agent\n\n")
 	return builder.String()
 }

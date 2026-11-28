@@ -58,6 +58,13 @@ var DefaultWorkerCapabilities = []WorkerCapability{
 			"Assign when the user triggers curiosity mode, audit mode, system onboarding, asks what the assistant is curious about, or shares other devices, tech preferences, or workflow habits.",
 		},
 	},
+	{
+		Name:        "config",
+		Description: "Assistant self-configuration and control plane: inspecting and enabling/disabling specialist agents, changing agent LLM models/parameters, toggling registered tools, and inspecting or updating safe runtime settings in config/system.json.",
+		RoutingRules: []string{
+			"Assign when the user asks to enable/disable an agent or worker, list agents or models, change an agent's model/temperature, toggle a tool on/off, or inspect/change assistant runtime configuration (timezone, log_level, mail watcher, default model).",
+		},
+	},
 }
 
 type rawAgentConfig struct {

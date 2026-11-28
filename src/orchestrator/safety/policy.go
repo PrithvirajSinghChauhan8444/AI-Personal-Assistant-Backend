@@ -205,6 +205,10 @@ func (g *Gatekeeper) registerDefaults() {
 		{"curiosity_get_questions", "curiosity"},
 		{"curiosity_ask_question", "curiosity"},
 		{"curiosity_remember_fact", "memory"},
+		{"config_list_agents", "config"},
+		{"config_list_models", "config"},
+		{"config_list_tools", "config"},
+		{"config_get_system", "config"},
 	}
 	for _, t := range lowRiskTools {
 		g.RegisterPolicy(ToolPolicy{
@@ -228,6 +232,10 @@ func (g *Gatekeeper) registerDefaults() {
 		{"memory_add", "memory"},
 		{"memory_create", "memory"},
 		{"memory_remove", "memory"},
+		{"config_set_agent_status", "config"},
+		{"config_set_agent_model", "config"},
+		{"config_set_tool_status", "config"},
+		{"config_set_system", "config"},
 	}
 	for _, t := range mediumRiskTools {
 		g.RegisterPolicy(ToolPolicy{
@@ -249,6 +257,7 @@ func (g *Gatekeeper) registerDefaults() {
 		{"productivity", "productivity"},
 		{"memory", "memory"},
 		{"curiosity", "curiosity"},
+		{"config", "config"},
 		{"manager", "manager"},
 		{"summarizer", "summarizer"},
 	}

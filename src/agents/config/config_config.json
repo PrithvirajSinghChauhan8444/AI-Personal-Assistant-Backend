@@ -1,0 +1,79 @@
+{
+  "$schema": "https://assistant.local/schemas/agent_manifest_v1.json",
+  "agent_identifier": "config",
+  "display_name": "Config Agent",
+  "version": "1.0.0",
+  "agent_aliases": [
+    "config",
+    "settings",
+    "admin",
+    "setup"
+  ],
+  "fallback_capability": "system",
+  "model": {
+    "default": "google:gemini-2.5-flash",
+    "temperature": 0.1
+  },
+  "description": "Assistant self-configuration and control plane: inspecting and toggling specialist agents, changing agent LLM models/parameters, toggling registered tools, and updating safe runtime settings in config/system.json.",
+  "routing_rules": [
+    "Assign when the user asks to inspect, enable, or disable assistant agents/workers, change an agent's LLM model or temperature, toggle a tool on/off, or inspect/change assistant runtime settings."
+  ],
+  "tools": [
+    {
+      "name": "config_list_agents",
+      "description": "Lists all registered assistant agents with their enabled status, assigned model, capabilities, and declared tools.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "config"
+    },
+    {
+      "name": "config_set_agent_status",
+      "description": "Enables or disables a specialist worker agent in config/agents.json and reloads routing immediately.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "config"
+    },
+    {
+      "name": "config_set_agent_model",
+      "description": "Updates an agent's assigned LLM model, temperature, or max_iterations in config/agents.json.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "config"
+    },
+    {
+      "name": "config_list_models",
+      "description": "Lists available LLM models from the model service along with configured default and fallback models from config/system.json.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "config"
+    },
+    {
+      "name": "config_list_tools",
+      "description": "Lists registered Layer 3 tools with their category, risk level, and enabled status.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "config"
+    },
+    {
+      "name": "config_set_tool_status",
+      "description": "Enables or disables a registered Layer 3 tool at runtime and persists the toggle to config/tools.json.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "config"
+    },
+    {
+      "name": "config_get_system",
+      "description": "Reads the assistant's current runtime configuration from config/system.json.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "config"
+    },
+    {
+      "name": "config_set_system",
+      "description": "Safely updates allowlisted runtime settings in config/system.json.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "config"
+    }
+  ]
+}

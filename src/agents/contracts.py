@@ -14,6 +14,7 @@ class AgentType(str, Enum):
     PRODUCTIVITY = "productivity"
     MEMORY = "memory"
     CURIOSITY = "curiosity"
+    CONFIG = "config"
     SUMMARIZER = "summarizer"
 
 

@@ -18,6 +18,7 @@ import (
 	"assistant/src/orchestrator/safety"
 	"assistant/src/orchestrator/session"
 	"assistant/src/tools"
+	configtools "assistant/src/tools/config"
 	"assistant/src/tools/dispatcher"
 	"assistant/src/tools/workspace"
 )
@@ -227,6 +228,19 @@ func BuildStack(ctx context.Context, cfg Config) (*Stack, func(), error) {
 		}
 		store.Close()
 		return nil, nil, fmt.Errorf("failed to initialize gateway: %w", err)
+	}
+
+	// 6.5 Register self-configuration tools wired to live Gateway, ToolRegistry, and Orchestrator
+	if toolRegistry != nil {
+		adapter := newConfigControlAdapter(gw, orch)
+		if err := dispatcher.RegisterConfigTools(toolRegistry, configtools.Dependencies{
+			ConfigDir: cfg.ConfigDir,
+			Agents:    adapter,
+			Tools:     toolRegistry,
+			Router:    adapter,
+		}); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to register config tools: %v\n", err)
+		}
 	}
 
 	// 7. Initialize proactive Gmail Watcher if enabled

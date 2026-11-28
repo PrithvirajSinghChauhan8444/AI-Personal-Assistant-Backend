@@ -60,6 +60,14 @@ func NewHost(cfg HostConfig) (*Host, error) {
 	return h, nil
 }
 
+// ReloadRouter refreshes fast-path agent routing aliases on the underlying controller.
+func (h *Host) ReloadRouter() error {
+	if h.controller == nil {
+		return nil
+	}
+	return h.controller.ReloadRouter()
+}
+
 // ExecuteTurn handles the inbound turn lifecycle: session resolution, SQLite recording, and controller delegation.
 func (h *Host) ExecuteTurn(
 	ctx context.Context,

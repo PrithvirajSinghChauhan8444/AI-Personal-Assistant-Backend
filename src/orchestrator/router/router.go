@@ -2,6 +2,7 @@ package router
 
 import (
 	"strings"
+	"sync"
 
 	"assistant/src/gateway"
 	"assistant/src/orchestrator/manifest"
@@ -46,11 +47,18 @@ var KnownAgentAliases = map[string]string{
 	"scout":        "curiosity",
 	"onboard":      "curiosity",
 	"explore":      "curiosity",
+	"config":       "config",
+	"settings":     "config",
+	"admin":        "config",
+	"setup":        "config",
 }
 
 // TaskRouter determines whether an inbound request follows the direct fast-path or manager coordination.
 type TaskRouter struct {
-	aliases map[string]string
+	mu         sync.RWMutex
+	configPath string
+	agentsDir  string
+	aliases    map[string]string
 }
 
 // NewTaskRouter constructs a TaskRouter auto-registering aliases from manifests with static fallback.
@@ -60,6 +68,29 @@ func NewTaskRouter() *TaskRouter {
 
 // NewTaskRouterWithConfig constructs a TaskRouter from explicit config and agent paths.
 func NewTaskRouterWithConfig(configPath, agentsDir string) *TaskRouter {
+	if configPath == "" {
+		configPath = "config/agents.json"
+	}
+	if agentsDir == "" {
+		agentsDir = "src/agents"
+	}
+	return &TaskRouter{
+		configPath: configPath,
+		agentsDir:  agentsDir,
+		aliases:    buildAliasMap(configPath, agentsDir),
+	}
+}
+
+// Reload refreshes active agent aliases from disk so agent enable/disable changes apply immediately.
+func (r *TaskRouter) Reload() error {
+	updated := buildAliasMap(r.configPath, r.agentsDir)
+	r.mu.Lock()
+	r.aliases = updated
+	r.mu.Unlock()
+	return nil
+}
+
+func buildAliasMap(configPath, agentsDir string) map[string]string {
 	aliasMap := make(map[string]string)
 
 	manifests, err := manifest.LoadActiveManifests(configPath, agentsDir)
@@ -87,14 +118,16 @@ func NewTaskRouterWithConfig(configPath, agentsDir string) *TaskRouter {
 		}
 	}
 
-	return &TaskRouter{aliases: aliasMap}
+	return aliasMap
 }
 
 // Resolve analyzes the InboundTurnRequest and resolves the execution target.
 func (r *TaskRouter) Resolve(req gateway.InboundTurnRequest) RouteDecision {
 	target := strings.ToLower(strings.TrimSpace(req.TargetAgent))
 
+	r.mu.RLock()
 	aliasMap := r.aliases
+	r.mu.RUnlock()
 	if aliasMap == nil {
 		aliasMap = KnownAgentAliases
 	}

@@ -38,6 +38,60 @@
       "required_capability": "curiosity"
     },
     {
+      "name": "config",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "config"
+    },
+    {
+      "name": "config_list_agents",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "config"
+    },
+    {
+      "name": "config_list_models",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "config"
+    },
+    {
+      "name": "config_list_tools",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "config"
+    },
+    {
+      "name": "config_get_system",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "config"
+    },
+    {
+      "name": "config_set_agent_status",
+      "risk": "MEDIUM",
+      "requires_interactive": true,
+      "required_capability": "config"
+    },
+    {
+      "name": "config_set_agent_model",
+      "risk": "MEDIUM",
+      "requires_interactive": true,
+      "required_capability": "config"
+    },
+    {
+      "name": "config_set_tool_status",
+      "risk": "MEDIUM",
+      "requires_interactive": true,
+      "required_capability": "config"
+    },
+    {
+      "name": "config_set_system",
+      "risk": "MEDIUM",
+      "requires_interactive": true,
+      "required_capability": "config"
+    },
+    {
       "name": "curiosity_scan_system",
       "risk": "LOW",
       "requires_interactive": false,

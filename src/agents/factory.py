@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
 from src.agents.browser.agent import BrowserAgent
+from src.agents.config.agent import ConfigAgent
 from src.agents.contracts import AgentType
 from src.agents.curiosity.agent import CuriosityAgent
 from src.agents.manifest import find_agent_config, load_manifest, sync_control_registry
@@ -30,6 +31,7 @@ _STATIC_AGENT_CLASSES: Dict[str, type] = {
     "productivity": ProductivityAgent,
     "memory": MemoryAgent,
     "curiosity": CuriosityAgent,
+    "config": ConfigAgent,
     "summarizer": SummarizerAgent,
 }
 

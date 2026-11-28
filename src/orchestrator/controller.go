@@ -115,6 +115,14 @@ func (c *Controller) SetHITLRequester(requester HITLRequester) {
 	c.hitlRequester = requester
 }
 
+// ReloadRouter refreshes fast-path agent routing aliases from config/agents.json.
+func (c *Controller) ReloadRouter() error {
+	if c.taskRouter == nil {
+		return nil
+	}
+	return c.taskRouter.Reload()
+}
+
 // RegisterTaskInterceptor binds an interceptor to subtask execution hooks.
 func (c *Controller) RegisterTaskInterceptor(id string, interceptor TaskInterceptor) {
 	if id != "" && interceptor != nil {
@@ -627,7 +635,7 @@ func (c *Controller) executeSubTask(
 	}
 
 	// Verify that the targetWorker is currently active and enabled in configuration
-	if targetWorker != "echo" && targetWorker != "system" {
+	if targetWorker != "echo" && targetWorker != "system" && targetWorker != "config" {
 		activeManifests, err := manifest.LoadActiveManifests(c.agentsConfigPath, "")
 		if err == nil && len(activeManifests) > 0 {
 			if _, isActive := activeManifests[targetWorker]; !isActive {
