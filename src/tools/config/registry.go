@@ -13,5 +13,7 @@ func GetAllConfigTools(deps Dependencies) []tools.Tool {
 		NewConfigSetToolStatusTool(deps),
 		NewConfigGetSystemTool(deps),
 		NewConfigSetSystemTool(deps),
+		NewConfigListPersonasTool(deps),
+		NewConfigSetPersonaTool(deps),
 	}
 }

@@ -326,6 +326,12 @@ func (s *BotService) handleCommand(ctx context.Context, chatID int64, userID int
 	case "/getfile", "/sendfile":
 		s.handleGetFileCommand(ctx, chatID, parts[1:])
 
+	case "/personas":
+		s.handlePersonaCommand(ctx, chatID, nil)
+
+	case "/persona":
+		s.handlePersonaCommand(ctx, chatID, parts[1:])
+
 	case "/restart", "/reload":
 		s.handleRestartCommand(ctx, chatID, userID, parts[1:])
 
@@ -424,6 +430,44 @@ func (s *BotService) handleStatusCommand(ctx context.Context, chatID int64) {
 
 	status := FormatStatusHTML(snap.Phase, planText, worker, "", tool)
 	_, _ = s.client.SendMessage(ctx, chatID, status)
+}
+
+func (s *BotService) handlePersonaCommand(ctx context.Context, chatID int64, args []string) {
+	if s.gw == nil {
+		_, _ = s.client.SendMessage(ctx, chatID, "⚠️ <b>Error:</b> Gateway not attached.")
+		return
+	}
+
+	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
+		target := strings.ToLower(strings.TrimSpace(args[0]))
+		chosen, err := s.gw.SetActivePersona(target)
+		if err != nil {
+			_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("⚠️ <b>Persona switch failed:</b> %s", html.EscapeString(err.Error())))
+			return
+		}
+		msg := fmt.Sprintf("🎭 <b>Persona switched to</b> <code>%s</code>\n%s\n\n<i>Active immediately on your next message.</i>",
+			html.EscapeString(chosen.ID), html.EscapeString(chosen.Description))
+		_, _ = s.client.SendMessage(ctx, chatID, msg)
+		return
+	}
+
+	personas, activeID, err := s.gw.ListPersonas()
+	if err != nil {
+		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("⚠️ <b>Failed to list personas:</b> %s", html.EscapeString(err.Error())))
+		return
+	}
+
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("🎭 <b>Assistant Personas</b> (Active: <code>%s</code>)\n\n", html.EscapeString(activeID)))
+	for _, p := range personas {
+		marker := "•"
+		if p.Active {
+			marker = "✅"
+		}
+		b.WriteString(fmt.Sprintf("%s <code>%s</code> — %s\n", marker, html.EscapeString(p.ID), html.EscapeString(p.Description)))
+	}
+	b.WriteString("\nSwitch anytime: <code>/persona &lt;name&gt;</code>")
+	_, _ = s.client.SendMessage(ctx, chatID, b.String())
 }
 
 func (s *BotService) checkPendingHITLTextReply(ctx context.Context, chatID int64, text string) bool {

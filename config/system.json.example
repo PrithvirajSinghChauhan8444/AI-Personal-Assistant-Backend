@@ -11,6 +11,7 @@
     "workspace"
   ],
   "timezone": "UTC",
+  "persona": "buddy",
   "log_level": "INFO",
   "max_turn_iterations": 0,
   "artifact_spillover_threshold_bytes": 102400,

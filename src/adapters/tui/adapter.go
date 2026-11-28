@@ -883,6 +883,16 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 	case lower == "/models" || lower == "/model list":
 		a.handleModelsListCommand(ctx)
 
+	case lower == "/personas" || lower == "/persona list":
+		a.handlePersonasCommand("")
+
+	case lower == "/persona" || strings.HasPrefix(lower, "/persona "):
+		target := ""
+		if strings.HasPrefix(lower, "/persona ") {
+			target = strings.TrimSpace(trimmed[len("/persona "):])
+		}
+		a.handlePersonasCommand(target)
+
 	case lower == "/curiosity" || strings.HasPrefix(lower, "/curiosity ") || lower == "/audit" || strings.HasPrefix(lower, "/audit "):
 		scope := ""
 		if strings.HasPrefix(lower, "/curiosity") {
@@ -915,6 +925,7 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 			"- `/switch <agent>` — Focus on agent (`browser`, `system`, `curiosity`, `config`, `auto`)",
 			"- `/agent model <id> <model>` — Assign model for an agent",
 			"- `/models` — Fetch available Google GenAI models",
+			"- `/persona [name]` · `/personas` — View or switch active persona (`current`, `buddy`, `companion`)",
 			"- `/daemons` · `/daemon start|stop|restart <name>` — Manage daemons",
 			"- `/curiosity [scope]` (or `/audit [scope]`) — Run system audit & calibration",
 			"- `/clear` — Clear conversation pane",
@@ -934,6 +945,41 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 		a.state.AppendMessage(RoleSystem, "Unknown command: `"+trimmed+"` (Type `/help` for options)")
 	}
 	return false
+}
+
+func (a *TUIAdapter) handlePersonasCommand(target string) {
+	if a.gw == nil {
+		a.state.AppendMessage(RoleError, "Gateway not attached.")
+		return
+	}
+	clean := strings.ToLower(strings.TrimSpace(target))
+	if clean != "" {
+		chosen, err := a.gw.SetActivePersona(clean)
+		if err != nil {
+			a.state.AppendMessage(RoleError, fmt.Sprintf("Failed to switch persona: %v", err))
+			return
+		}
+		a.state.AppendMessage(RoleSystem, fmt.Sprintf("Switched active persona to **`%s`** (%s) — live on next turn.", chosen.ID, chosen.Description))
+		a.state.AppendLog("SYS", fmt.Sprintf("Switched persona to %s", chosen.ID), false)
+		return
+	}
+
+	personas, activeID, err := a.gw.ListPersonas()
+	if err != nil {
+		a.state.AppendMessage(RoleError, fmt.Sprintf("Failed to load personas: %v", err))
+		return
+	}
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("### Assistant Personas (Active: `%s`)\n", activeID))
+	for _, p := range personas {
+		tag := ""
+		if p.Active {
+			tag = " *(active)*"
+		}
+		b.WriteString(fmt.Sprintf("- **`%s`**%s — %s\n", p.ID, tag, p.Description))
+	}
+	b.WriteString("\nSwitch anytime: `/persona <name>`")
+	a.state.AppendMessage(RoleSystem, b.String())
 }
 
 func (a *TUIAdapter) handleDaemonAction(ctx context.Context, action, name string) {

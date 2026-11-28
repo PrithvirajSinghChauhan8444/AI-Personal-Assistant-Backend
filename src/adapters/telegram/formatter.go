@@ -204,6 +204,7 @@ func FormatHelp() string {
 • */getfile* ` + "`[--files] <path...>`" + ` — Send file(s), globs, or directories (zipped by default, or use --files) directly to this chat.
 • */reset* or */clear* — Start a fresh conversation session.
 • */status* — View live execution phase and active tasks.
+• */persona* ` + "`[name]`" + ` — View or switch active assistant persona live (` + "`current`, `buddy`, `companion`" + `).
 • */restart* — Rebuild and restart the assistant server to apply changes.
 • */approve* ` + "`[reason]`" + ` — Authorize a paused HITL tool execution.
 • */deny* ` + "`[reason]`" + ` — Reject a pending HITL tool execution.

@@ -26,6 +26,8 @@ func NewSuggestionEngine(agentIdentifiers []string) *SuggestionEngine {
 		{Token: "/exit", Title: "Exit", Description: "Safely restore terminal and exit session", Kind: KindSlashCommand},
 		{Token: "/help", Title: "Help", Description: "Show available commands, agents, and keybindings", Kind: KindSlashCommand},
 		{Token: "/models", Title: "Models", Description: "List available Google GenAI models and assignments", Kind: KindSlashCommand},
+		{Token: "/persona", Title: "Persona", Description: "View or switch active persona mid-chat (current, buddy, companion)", Kind: KindSlashCommand},
+		{Token: "/personas", Title: "Personas", Description: "List available assistant personas", Kind: KindSlashCommand},
 		{Token: "/quit", Title: "Quit", Description: "Safely restore terminal and exit session", Kind: KindSlashCommand},
 		{Token: "/session", Title: "Session", Description: "Show active session ID and target agent", Kind: KindSlashCommand},
 		{Token: "/status", Title: "Status", Description: "Inspect memory, goroutines, and gateway health", Kind: KindSlashCommand},

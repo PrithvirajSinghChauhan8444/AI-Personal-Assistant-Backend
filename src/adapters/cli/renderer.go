@@ -88,6 +88,7 @@ func RenderHelp() string {
 	builder.WriteString("  /agent model <id> <model>      - Update assigned model for an agent\n")
 	builder.WriteString("  /models, /model list           - View available Google GenAI models\n")
 	builder.WriteString("  /model set <agent> <model>     - Update assigned model for an agent\n")
+	builder.WriteString("  /persona [name], /personas     - View or switch active assistant persona live mid-chat\n")
 	builder.WriteString("  /checkpoint                    - Save session snapshot\n")
 	builder.WriteString("  /clear                         - Clear the terminal screen\n")
 	builder.WriteString("  /exit, /quit                   - Terminate the assistant session\n\n")

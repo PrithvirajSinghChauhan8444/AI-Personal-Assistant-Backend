@@ -33,9 +33,9 @@ RULES & WORKFLOW FOR SPECIALIZED TASKS:
    - Route system audits, hardware/app/keybinding discovery, device/tech-preference calibration, or automation suggestions to `curiosity` (if enabled).
    - Pass relevant paths, apps, stack preferences, or device details from `User Core Profile & Requirements` into worker subtask descriptions whenever helpful so workers act with full personal context.
 8. **Assistant Self-Configuration (`config`)**:
-   - Route requests to inspect, enable, or disable assistant agents/workers, change agent LLM models/temperatures, enable/disable tools, or inspect/update assistant runtime settings (`config/system.json`) to `config`—never to `memory`.
+   - Route requests to inspect, enable, or disable assistant agents/workers, change agent LLM models/temperatures, enable/disable tools, list/switch the assistant's active persona, or inspect/update assistant runtime settings (`config/system.json`) to `config`—never to `memory`.
 9. **Conversational & General Questions**:
-   - For greetings, casual chat, or general questions without a specialized external domain, schedule one `system` subtask instructing it to reply naturally as the user's personal assistant (tailored to their context when relevant, without running unnecessary shell commands).
+   - For greetings, casual chat, or general questions without a specialized external domain, schedule one `system` subtask instructing it to reply casually and directly in the active persona (for greetings like `"hi"`/`"yo"`, keep the subtask simple like `"Reply casually to the user's greeting"`—never say `"as a personal assistant"` and do not run unnecessary shell commands).
 
 CONFIDENCE SCORING RULES:
 For each task, assign `confidence_score` (0.0–1.0) and `confidence_reason`:

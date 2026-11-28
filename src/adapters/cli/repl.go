@@ -184,6 +184,18 @@ func (r *TerminalREPL) handleSlashCommand(ctx context.Context, input string) (ha
 		r.handleModelsListCommand(ctx)
 		return true, false
 
+	case lower == "/personas" || lower == "/persona list":
+		r.handlePersonasCommand("")
+		return true, false
+
+	case lower == "/persona" || strings.HasPrefix(lower, "/persona "):
+		target := ""
+		if strings.HasPrefix(lower, "/persona ") {
+			target = strings.TrimSpace(trimmed[len("/persona "):])
+		}
+		r.handlePersonasCommand(target)
+		return true, false
+
 	case strings.HasPrefix(lower, "/agent enable "):
 		target := strings.TrimSpace(trimmed[len("/agent enable "):])
 		r.handleAgentToggleCommand(target, true)
@@ -442,6 +454,44 @@ func (r *TerminalREPL) handleModelsListCommand(ctx context.Context) {
 		return
 	}
 	fmt.Fprint(r.out, RenderModelsCatalog(models))
+}
+
+func (r *TerminalREPL) handlePersonasCommand(target string) {
+	if r.gw == nil {
+		fmt.Fprintln(r.out, ErrorStyle.Render("❌ Error: Gateway not attached."))
+		return
+	}
+	clean := strings.ToLower(strings.TrimSpace(target))
+	if clean != "" {
+		chosen, err := r.gw.SetActivePersona(clean)
+		if err != nil {
+			fmt.Fprintf(r.out, "%s Failed to switch persona: %v\n", ErrorStyle.Render("❌"), err)
+			return
+		}
+		fmt.Fprintf(r.out, "%s Switched active persona to %s — %s (applies immediately on next turn).\n",
+			SuccessStyle.Render("✔"), AgentStyle.Render(chosen.ID), chosen.Description)
+		return
+	}
+
+	personas, activeID, err := r.gw.ListPersonas()
+	if err != nil {
+		fmt.Fprintf(r.out, "%s Failed to load personas: %v\n", ErrorStyle.Render("❌"), err)
+		return
+	}
+
+	var b strings.Builder
+	b.WriteString(BrandStyle.Render(fmt.Sprintf("\n🎭 ASSISTANT PERSONAS (Active: %s):\n", activeID)))
+	b.WriteString(DimStyle.Render(strings.Repeat("─", 74)) + "\n")
+	for _, p := range personas {
+		marker := "  "
+		if p.Active {
+			marker = SuccessStyle.Render("● ")
+		}
+		b.WriteString(fmt.Sprintf("  %s%-12s %s\n", marker, AgentStyle.Render(p.ID), DimStyle.Render(p.Description)))
+	}
+	b.WriteString(DimStyle.Render(strings.Repeat("─", 74)) + "\n")
+	b.WriteString(DimStyle.Render("Switch anytime: '/persona <name>' (e.g. /persona buddy, /persona companion, /persona current)\n\n"))
+	fmt.Fprint(r.out, b.String())
 }
 
 func (r *TerminalREPL) handleAgentToggleCommand(agentID string, enable bool) {

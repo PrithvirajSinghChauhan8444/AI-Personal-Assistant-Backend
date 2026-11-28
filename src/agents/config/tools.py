@@ -169,4 +169,33 @@ CONFIG_TOOLS: List[ToolDefinition] = [
             },
         },
     ),
+    ToolDefinition(
+        name="config_list_personas",
+        category="config",
+        description="Lists all available assistant personas from config/personas/ and shows which persona is active.",
+        risk="LOW",
+        execution_domain=ToolExecutionDomain.GO_NATIVE,
+        required_capability="config",
+        prompt_usage_tip="Use to discover valid persona IDs and check which persona is currently active.",
+        parameters={"type": "object", "properties": {}},
+    ),
+    ToolDefinition(
+        name="config_set_persona",
+        category="config",
+        description="Switches the active assistant persona mid-chat in config/system.json (applies immediately on the next turn without restarting).",
+        risk="MEDIUM",
+        execution_domain=ToolExecutionDomain.GO_NATIVE,
+        required_capability="config",
+        prompt_usage_tip="Use config_list_personas first if unsure of available persona IDs. Takes effect immediately on the next turn.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "persona_id": {
+                    "type": "string",
+                    "description": "Persona identifier matching a file in config/personas/ (e.g. current, buddy, companion)",
+                },
+            },
+            "required": ["persona_id"],
+        },
+    ),
 ]

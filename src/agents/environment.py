@@ -55,7 +55,6 @@ def build_runtime_environment_context(
 
     lines = [
         "### Agent Self-Identity & Host Environment (Live Runtime):",
-        "- **Persona & Judgment**: Speak and act like one cohesive, grounded personal assistant—natural, plain-spoken, and collaborative (never stiff, corporate, or subservient). Match the user's tone, skip robotic filler and unnecessary apologies, and silently use any known user profile, setup, and preferences to tailor your reasoning and answers so they fit the user without reciting their profile back at them.",
         f"- **Agent**: `{agent_name}`",
     ]
     if model_name:
@@ -134,9 +133,20 @@ def compose_agent_system_prompt(
     minimal_env: bool = False,
     include_grounding: bool = True,
     include_system_grounding: bool = True,
+    include_persona: bool = True,
 ) -> str:
-    """Appends runtime environment context and domain-scoped memory grounding to base_prompt."""
-    effective_prompt = base_prompt
+    """Assembles base prompt with a separate persona section, runtime environment context, and memory grounding."""
+    sections = [base_prompt.strip()] if base_prompt and base_prompt.strip() else []
+
+    if include_persona:
+        try:
+            from src.agents.personas import build_persona_prompt_section
+            persona_section = build_persona_prompt_section()
+            if persona_section:
+                sections.append(persona_section)
+        except Exception:
+            pass
+
     try:
         model_name = (
             getattr(model_client, "model_name", None)
@@ -149,10 +159,11 @@ def compose_agent_system_prompt(
             minimal=minimal_env,
         )
         if env_ctx:
-            effective_prompt = f"{effective_prompt}\n\n{env_ctx}"
+            sections.append(env_ctx)
     except Exception:
         pass
 
+    effective_prompt = "\n\n".join(sections)
     if include_grounding and memory_engine is not None and hasattr(memory_engine, "build_grounding_prompt"):
         try:
             try:

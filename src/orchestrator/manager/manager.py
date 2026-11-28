@@ -378,7 +378,15 @@ class ManagerAgent:
 
         context_parts = []
 
-        # Dynamically inject Agent Self-Identity & Host Environment on every turn
+        # Dynamically inject active Persona and Host Environment on every turn
+        try:
+            from src.agents.personas import build_persona_prompt_section
+            persona_section = build_persona_prompt_section()
+            if persona_section:
+                context_parts.append(persona_section)
+        except Exception:
+            pass
+
         try:
             from src.agents.environment import build_runtime_environment_context
             env_ctx = build_runtime_environment_context(

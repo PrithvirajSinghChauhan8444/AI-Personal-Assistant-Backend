@@ -89,6 +89,8 @@ func (a *WebAdapter) registerRoutes() {
 	a.mux.HandleFunc("/api/snapshot", a.handleSnapshot)
 	a.mux.HandleFunc("/api/logs", a.handleLogs)
 	a.mux.HandleFunc("/api/hitl", a.handleHITL)
+	a.mux.HandleFunc("/api/personas", a.handlePersonas)
+	a.mux.HandleFunc("/api/persona", a.handleSetPersona)
 	a.mux.HandleFunc("/api/stream", a.handleSSE)
 	a.mux.HandleFunc("/ws", a.handleWS)
 }
@@ -234,6 +236,54 @@ func (a *WebAdapter) handleHITL(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		"status": "success",
+	})
+}
+
+// GET /api/personas - Lists available personas and the active persona
+func (a *WebAdapter) handlePersonas(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	personas, activeID, err := a.gw.ListPersonas()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"active_persona": activeID,
+		"personas":       personas,
+	})
+}
+
+// POST /api/persona - Switches the active persona live mid-chat
+func (a *WebAdapter) handleSetPersona(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var payload struct {
+		Persona string `json:"persona"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, fmt.Sprintf("invalid JSON body: %v", err), http.StatusBadRequest)
+		return
+	}
+	chosen, err := a.gw.SetActivePersona(payload.Persona)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, gateway.ErrPersonaNotFound) {
+			status = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":         "success",
+		"active_persona": chosen.ID,
+		"persona":        chosen,
 	})
 }
 

@@ -74,6 +74,20 @@
       "risk": "MEDIUM",
       "execution_domain": "go_native",
       "required_capability": "config"
+    },
+    {
+      "name": "config_list_personas",
+      "description": "Lists all available assistant personas from config/personas/ and shows which persona is active.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "config"
+    },
+    {
+      "name": "config_set_persona",
+      "description": "Switches the active assistant persona mid-chat in config/system.json (applies immediately on the next turn).",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "config"
     }
   ]
 }

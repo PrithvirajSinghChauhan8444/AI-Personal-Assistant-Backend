@@ -13,6 +13,7 @@ from src.agents.contracts import (
 )
 from src.agents.engine.react_engine import run_worker_agent
 from src.agents.environment import build_runtime_environment_context
+from src.agents.personas import build_persona_prompt_section
 from src.agents.system.prompts import get_system_prompt
 from src.agents.system.tools import SYSTEM_TOOLS
 from src.models.base import BaseLLMClient
@@ -72,7 +73,12 @@ class SystemAgent:
                 grounding_context = ""
 
         request_context = _build_request_context(history)
-        prompt_sections = [self.system_prompt, env_context]
+        persona_section = build_persona_prompt_section()
+        prompt_sections = [self.system_prompt]
+        if persona_section:
+            prompt_sections.append(persona_section)
+        if env_context:
+            prompt_sections.append(env_context)
         if grounding_context:
             prompt_sections.append(grounding_context)
         if request_context:
