@@ -237,6 +237,158 @@
   transform: scale(1.04) rotate(4deg);
 }
 
+@keyframes me2-avatar-pop {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.86) rotate(-4deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.05) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes me2-companion-settle {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.92);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes me2-approval-nudge {
+  0%,
+  78%,
+  100% {
+    transform: translateY(0);
+  }
+  84% {
+    transform: translateY(-3px) rotate(-2deg);
+  }
+  92% {
+    transform: translateY(-1px) rotate(1.5deg);
+  }
+}
+
+.me2-avatar-pop {
+  animation: me2-avatar-pop 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.me2-companion-settle {
+  animation: me2-companion-settle 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.me2-approval-nudge {
+  animation: me2-approval-nudge 3.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.me2-avatar-hover {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes me2-pip-float {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-1deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(1deg);
+  }
+}
+
+@keyframes me2-pip-float-active {
+  0%,
+  100% {
+    transform: translateY(-1px) rotate(-2deg) scale(1.01);
+  }
+  50% {
+    transform: translateY(-6px) rotate(2deg) scale(1.04);
+  }
+}
+
+@keyframes me2-pip-idle {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-1deg);
+  }
+  50% {
+    transform: translateY(-2px) rotate(1deg);
+  }
+}
+
+@keyframes me2-pip-working {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  22% {
+    transform: translateY(1px) scale(0.94, 1.05);
+  }
+  52% {
+    transform: translateY(-4px) rotate(2deg) scale(1.04, 0.97);
+  }
+  74% {
+    transform: translateY(-1px) rotate(-1deg) scale(1.01);
+  }
+}
+
+@keyframes me2-pip-alert {
+  0%,
+  70%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  78% {
+    transform: translateY(-2px) rotate(-5deg);
+  }
+  86% {
+    transform: translateY(-2px) rotate(5deg);
+  }
+  93% {
+    transform: translateY(-1px) rotate(-2deg);
+  }
+}
+
+.me2-pip-float {
+  animation: me2-pip-float 2.8s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.me2-pip-float-active {
+  animation: me2-pip-float-active 760ms ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.me2-pip-motion-idle {
+  animation: me2-pip-idle 2.8s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.me2-pip-motion-active {
+  animation: me2-pip-working 900ms cubic-bezier(0.36, 0, 0.2, 1) infinite;
+  transform-origin: center bottom;
+}
+
+.me2-pip-motion-alert {
+  animation: me2-pip-alert 2.8s cubic-bezier(0.36, 0, 0.2, 1) infinite;
+  transform-origin: center bottom;
+}
+
+.group:hover .me2-avatar-hover {
+  transform: scale(1.04);
+}
+
 @keyframes me2-reduced-fade {
   from {
     opacity: 0.9;
@@ -252,8 +404,22 @@
   .me2-animate-message,
   .me2-animate-popover,
   .me2-animate-drawer-left,
-  .me2-animate-drawer-right {
+  .me2-animate-drawer-right,
+  .me2-avatar-pop,
+  .me2-companion-settle {
     animation: me2-reduced-fade 120ms ease-out both;
+  }
+
+  .me2-pip-float,
+  .me2-pip-float-active,
+  .me2-pip-motion-idle,
+  .me2-pip-motion-active,
+  .me2-pip-motion-alert {
+    animation: none;
+  }
+
+  .me2-approval-nudge {
+    animation: none;
   }
 
   .me2-animate-emblem {
@@ -261,7 +427,8 @@
     transition: none;
   }
 
-  .me2-animate-emblem:hover {
+  .me2-animate-emblem:hover,
+  .group:hover .me2-avatar-hover {
     transform: none;
   }
 }

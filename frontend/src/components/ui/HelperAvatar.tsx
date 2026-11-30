@@ -3,6 +3,7 @@ import { HELPER_MAP } from '../../data/helpers';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import type {
   AvatarFrameShape,
+  AvatarMotionState,
   AvatarTintId,
   HelperId,
 } from '../../types/agent';
@@ -11,7 +12,55 @@ interface HelperAvatarProps {
   helperId: HelperId;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   showLabel?: boolean;
+  /** Play animated WebP expression when Spirit Totems or Chibi Doodles is active */
+  animated?: boolean;
+  /** Explicit expression state ('static' | 'idle' | 'active' | 'alert') */
+  motion?: AvatarMotionState;
 }
+
+const DOODLE_SRC: Record<HelperId, string> = {
+  auto: '/icons/doodle-auto.png',
+  productivity: '/icons/doodle-productivity.png',
+  research: '/icons/doodle-research.png',
+  browser: '/icons/doodle-browser.png',
+  system: '/icons/doodle-system.png',
+  memory: '/icons/doodle-memory.png',
+  curiosity: '/icons/doodle-curiosity.png',
+  summarizer: '/icons/doodle-summarizer.png',
+};
+
+const PIP_SRC: Record<HelperId, string> = {
+  auto: '/mascots/pip-avatar-planner.png',
+  productivity: '/mascots/pip-avatar-productivity.png',
+  research: '/mascots/pip-avatar-research.png',
+  browser: '/mascots/pip-avatar-browser.png',
+  system: '/mascots/pip-avatar-system.png',
+  memory: '/mascots/pip-avatar-memory.png',
+  curiosity: '/mascots/pip-avatar-curiosity.png',
+  summarizer: '/mascots/pip-avatar-summarizer.png',
+};
+
+const DOODLE_IDLE_SRC: Record<HelperId, string> = {
+  auto: '/icons/doodle-auto-idle.webp',
+  productivity: '/icons/doodle-productivity-idle.webp',
+  research: '/icons/doodle-research-idle.webp',
+  browser: '/icons/doodle-browser-idle.webp',
+  system: '/icons/doodle-system-idle.webp',
+  memory: '/icons/doodle-memory-idle.webp',
+  curiosity: '/icons/doodle-curiosity-idle.webp',
+  summarizer: '/icons/doodle-summarizer-idle.webp',
+};
+
+const DOODLE_ACTIVE_SRC: Record<HelperId, string> = {
+  auto: '/icons/doodle-auto-active.webp',
+  productivity: '/icons/doodle-productivity-active.webp',
+  research: '/icons/doodle-research-active.webp',
+  browser: '/icons/doodle-browser-active.webp',
+  system: '/icons/doodle-system-active.webp',
+  memory: '/icons/doodle-memory-active.webp',
+  curiosity: '/icons/doodle-curiosity-active.webp',
+  summarizer: '/icons/doodle-summarizer-active.webp',
+};
 
 const TOTEM_SRC: Record<HelperId, string> = {
   auto: '/icons/totem-auto.png',
@@ -22,6 +71,17 @@ const TOTEM_SRC: Record<HelperId, string> = {
   memory: '/icons/totem-memory.png',
   curiosity: '/icons/totem-curiosity.png',
   summarizer: '/icons/totem-summarizer.png',
+};
+
+const TOTEM_ANIM_SRC: Record<HelperId, string> = {
+  auto: '/icons/totem-auto-anim.webp',
+  productivity: '/icons/totem-productivity-anim.webp',
+  research: '/icons/totem-research-anim.webp',
+  browser: '/icons/totem-browser-anim.webp',
+  system: '/icons/totem-system-anim.webp',
+  memory: '/icons/totem-memory-anim.webp',
+  curiosity: '/icons/totem-curiosity-anim.webp',
+  summarizer: '/icons/totem-summarizer-anim.webp',
 };
 
 const DESK_BOT_SRC: Record<HelperId, string> = {
@@ -81,6 +141,8 @@ export const HelperAvatar: React.FC<HelperAvatarProps> = ({
   helperId,
   size = 'sm',
   showLabel = false,
+  animated = false,
+  motion,
 }) => {
   const { config } = useWorkspace();
   const helper = HELPER_MAP[helperId] ?? HELPER_MAP.auto;
@@ -92,19 +154,41 @@ export const HelperAvatar: React.FC<HelperAvatarProps> = ({
   const tint = override?.tint ?? 'default';
   const displayName = override?.customName?.trim() || helper.name;
 
+  const effectiveMotion: AvatarMotionState =
+    motion ?? (animated ? 'active' : 'static');
+
   const iconSrc =
     override?.customImageUrl ||
-    (pack === 'spirit_totems'
-      ? TOTEM_SRC[helperId]
-      : pack === 'desk_bots'
-        ? DESK_BOT_SRC[helperId]
-        : FROSTED_ICON_SRC[helperId]) ||
-    TOTEM_SRC.auto;
+    (pack === 'me2_mascots'
+      ? PIP_SRC[helperId]
+      : pack === 'chibi_doodles'
+      ? DOODLE_SRC[helperId]
+      : pack === 'spirit_totems'
+        ? TOTEM_SRC[helperId]
+        : pack === 'desk_bots'
+          ? DESK_BOT_SRC[helperId]
+          : FROSTED_ICON_SRC[helperId]) ||
+    DOODLE_SRC.auto;
+
+  let animSrc: string | null = null;
+  if (!override?.customImageUrl && effectiveMotion !== 'static') {
+    if (pack === 'chibi_doodles') {
+      animSrc =
+        effectiveMotion === 'active' || effectiveMotion === 'alert'
+          ? DOODLE_ACTIVE_SRC[helperId] ?? DOODLE_ACTIVE_SRC.auto
+          : DOODLE_IDLE_SRC[helperId] ?? DOODLE_IDLE_SRC.auto;
+    } else if (pack === 'spirit_totems') {
+      animSrc = TOTEM_ANIM_SRC[helperId] ?? TOTEM_ANIM_SRC.auto;
+    }
+  }
 
   const tintClasses =
     tint === 'default'
       ? {
-          bg: pack === 'spirit_totems' ? 'bg-white' : helper.accentBg,
+          bg:
+            pack === 'me2_mascots' || pack === 'chibi_doodles' || pack === 'spirit_totems'
+              ? 'bg-white'
+              : helper.accentBg,
           text: helper.accentText,
           ring: '',
         }
@@ -112,17 +196,29 @@ export const HelperAvatar: React.FC<HelperAvatarProps> = ({
 
   const dims = SIZE_MAP[size];
 
+  const renderGraphic = (imgClass: string) => {
+    const graphicClass = `${imgClass}${
+      pack === 'me2_mascots' && effectiveMotion !== 'static'
+        ? ` me2-pip-motion-${effectiveMotion}`
+        : ''
+    }`;
+
+    return animSrc ? (
+      <picture className="contents">
+        <source srcSet={iconSrc} media="(prefers-reduced-motion: reduce)" />
+        <img src={animSrc} alt="" aria-hidden="true" className={graphicClass} />
+      </picture>
+    ) : (
+      <img src={iconSrc} alt="" aria-hidden="true" className={graphicClass} />
+    );
+  };
+
   if (showLabel) {
     return (
       <span
         className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${tintClasses.bg} ${tintClasses.text}`}
       >
-        <img
-          src={iconSrc}
-          alt=""
-          aria-hidden="true"
-          className="h-4 w-4 shrink-0 rounded-full object-contain"
-        />
+        {renderGraphic('me2-avatar-hover h-4 w-4 shrink-0 rounded-full object-contain')}
         {displayName}
       </span>
     );
@@ -131,20 +227,17 @@ export const HelperAvatar: React.FC<HelperAvatarProps> = ({
   return (
     <span
       title={`${displayName} (${helper.handle})`}
-      className={`inline-flex shrink-0 items-center justify-center overflow-hidden ${
+      className={`me2-avatar-hover inline-flex shrink-0 items-center justify-center overflow-hidden ${
         dims.box
       } ${SHAPE_CLASSES[shape]} ${
         shape === 'cutout' ? '' : tintClasses.bg
       }`}
     >
-      <img
-        src={iconSrc}
-        alt=""
-        aria-hidden="true"
-        className={`${
-          override?.customImageUrl ? 'h-full w-full object-cover' : `${dims.img} object-contain`
-        }`}
-      />
+      {renderGraphic(
+        override?.customImageUrl
+          ? 'h-full w-full object-cover'
+          : `${dims.img} object-contain`,
+      )}
     </span>
   );
 };

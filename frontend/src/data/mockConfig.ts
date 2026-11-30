@@ -64,8 +64,8 @@ export const INITIAL_APP_CONFIG: AppConfig = {
     summarizer: 'google:gemini-3.5-flash-lite',
   },
   agentAppearance: {
-    globalPack: 'spirit_totems',
-    globalShape: 'circle',
+    globalPack: 'me2_mascots',
+    globalShape: 'cutout',
     showSeatedCompanion: true,
     followActiveHelper: true,
     perHelper: {},

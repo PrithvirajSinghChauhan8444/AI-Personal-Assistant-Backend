@@ -40,6 +40,7 @@ export const CommandComposer: React.FC = () => {
   const [value, setValue] = useState('');
   const [attachments, setAttachments] = useState<string[]>([]);
   const [isListening, setIsListening] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
   const [openMenu, setOpenMenu] = useState<'attach' | 'helpers' | 'options' | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -145,11 +146,11 @@ export const CommandComposer: React.FC = () => {
                       setSelectedHelper(helper.id as HelperId);
                       setOpenMenu(null);
                     }}
-                    className={`flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                    className={`group flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer ${
                       active ? 'bg-[#F0F2F5]' : 'hover:bg-[#F8F9FB]'
                     }`}
                   >
-                    <HelperAvatar helperId={helper.id} size="sm" />
+                    <HelperAvatar helperId={helper.id} size="sm" animated={active} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-[#12151C]">
@@ -246,7 +247,7 @@ export const CommandComposer: React.FC = () => {
         />
 
         {/* Perched Desk-Bot Companion (inspired by tomodachi_pet.jpeg) */}
-        <SeatedCompanion />
+        <SeatedCompanion composerFocused={composerFocused} />
 
         {/* Floating Composer Box */}
         <div className="relative z-20 rounded-[22px] border border-[#E5E8EE] bg-white px-4 pb-3 pt-3.5 shadow-[0_6px_22px_rgba(18,21,28,0.05)] transition-colors focus-within:border-[#C5CCD9]">
@@ -259,6 +260,8 @@ export const CommandComposer: React.FC = () => {
               rows={1}
               value={value}
               onChange={(e) => setValue(e.target.value)}
+              onFocus={() => setComposerFocused(true)}
+              onBlur={() => setComposerFocused(false)}
               onKeyDown={handleKeyDown}
               placeholder="Ask Me2 to handle a daily task..."
               aria-label="Message Me2"
@@ -307,9 +310,13 @@ export const CommandComposer: React.FC = () => {
                 onClick={() =>
                   setOpenMenu((prev) => (prev === 'helpers' ? null : 'helpers'))
                 }
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#E5E8EE] bg-[#F8F9FB] px-2.5 sm:px-3 text-xs font-medium text-[#545B68] transition-colors hover:border-[#D3D8E2] hover:bg-[#F0F2F5] hover:text-[#12151C] cursor-pointer"
+                className="group inline-flex h-8 items-center gap-1.5 rounded-full border border-[#E5E8EE] bg-[#F8F9FB] px-2.5 sm:px-3 text-xs font-medium text-[#545B68] transition-colors hover:border-[#D3D8E2] hover:bg-[#F0F2F5] hover:text-[#12151C] cursor-pointer"
               >
-                <HelperAvatar helperId={selectedHelper} size="xs" />
+                <HelperAvatar
+                  helperId={selectedHelper}
+                  size="xs"
+                  motion={composerFocused || openMenu === 'helpers' ? 'active' : 'static'}
+                />
                 <span>{activeHelper.shortLabel}</span>
               </button>
 

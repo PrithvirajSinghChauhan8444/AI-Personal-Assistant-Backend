@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Card } from '../../components/ui/Card';
@@ -18,16 +18,25 @@ export const HelperDetailCard: React.FC<HelperDetailCardProps> = ({
   onTryPrompt,
 }) => {
   const { config } = useWorkspace();
+  const [hovered, setHovered] = useState(false);
   const displayName =
     config.agentAppearance.perHelper[helper.id]?.customName?.trim() ||
     helper.name;
 
   return (
-    <Card className="flex flex-col justify-between bg-white">
+    <Card
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      className="group flex flex-col justify-between bg-white"
+    >
       <div>
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <HelperAvatar helperId={helper.id} size="md" />
+            <HelperAvatar
+              helperId={helper.id}
+              size="md"
+              motion={hovered ? 'active' : 'static'}
+            />
             <div>
               <h3 className="text-[15px] font-semibold text-[#12151C]">
                 {displayName}

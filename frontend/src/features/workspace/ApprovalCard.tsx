@@ -44,7 +44,12 @@ export const ApprovalCard: React.FC<ApprovalCardProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <HelperAvatar helperId={approval.helper} size="xs" showLabel />
+          <HelperAvatar
+            helperId={approval.helper}
+            size="xs"
+            showLabel
+            motion={isPending ? 'alert' : 'static'}
+          />
           {isPending ? (
             <Badge tone={approval.risk === 'HIGH' ? 'rose' : 'amber'}>
               {approval.risk === 'HIGH' ? 'Needs OK · High Impact' : 'Needs 1-Click OK'}

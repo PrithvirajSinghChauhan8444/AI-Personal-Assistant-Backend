@@ -8,7 +8,13 @@ export type HelperId =
   | 'curiosity'
   | 'summarizer';
 
-export type AvatarPackId = 'spirit_totems' | 'desk_bots' | 'frosted_icons';
+export type AvatarPackId =
+  | 'me2_mascots'
+  | 'chibi_doodles'
+  | 'spirit_totems'
+  | 'desk_bots'
+  | 'frosted_icons';
+export type AvatarMotionState = 'static' | 'idle' | 'active' | 'alert';
 export type AvatarFrameShape = 'circle' | 'squircle' | 'cutout';
 export type AvatarTintId =
   | 'default'

@@ -9,6 +9,7 @@ import { SPECIALIST_HELPERS } from '../../data/helpers';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import type {
   AvatarFrameShape,
+  AvatarMotionState,
   AvatarPackId,
   AvatarTintId,
   HelperId,
@@ -19,12 +20,27 @@ const PACK_OPTIONS: {
   title: string;
   desc: string;
   previewSrc: string;
+  animPreviewSrc?: string;
 }[] = [
+  {
+    id: 'me2_mascots',
+    title: 'Pip — Me2 Mascots',
+    desc: 'One customizable Me2 companion with role-specific tools and colors for every helper.',
+    previewSrc: '/mascots/pip-avatar-planner.png',
+  },
+  {
+    id: 'chibi_doodles',
+    title: 'Chibi Animal Doodles',
+    desc: 'Clean hand-drawn chibi buddies with calm outfits — hoodie Capybara, office Duck, "?" Dino, Fox, Loaf Cat, Bunny, Duckling & Penguin.',
+    previewSrc: '/icons/doodle-auto.png',
+    animPreviewSrc: '/icons/doodle-auto-idle.webp',
+  },
   {
     id: 'spirit_totems',
     title: 'Me2 Spirit Totems',
-    desc: 'Distinct character silhouettes — star, bird, owl, fox, cat, elephant, sprout & penguin.',
+    desc: 'Minimalist silhouettes — star, origami bird, owl, fox, cube-cat, elephant, sprout & penguin.',
     previewSrc: '/icons/totem-auto.png',
+    animPreviewSrc: '/icons/totem-auto-anim.webp',
   },
   {
     id: 'desk_bots',
@@ -65,6 +81,7 @@ export const AvatarSettingsPanel: React.FC = () => {
     resetAgentAppearance,
   } = useWorkspace();
   const [selectedId, setSelectedId] = useState<HelperId>('auto');
+  const [previewMotion, setPreviewMotion] = useState<AvatarMotionState>('idle');
   const uploadRef = useRef<HTMLInputElement | null>(null);
 
   const appearance = config.agentAppearance;
@@ -103,7 +120,7 @@ export const AvatarSettingsPanel: React.FC = () => {
           </Button>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           {PACK_OPTIONS.map((pack) => {
             const active = appearance.globalPack === pack.id;
             return (
@@ -111,19 +128,34 @@ export const AvatarSettingsPanel: React.FC = () => {
                 key={pack.id}
                 type="button"
                 onClick={() => updateAgentAppearance({ globalPack: pack.id })}
-                className={`flex items-start gap-3.5 rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
+                className={`group flex items-start gap-3.5 rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
                   active
                     ? 'border-[#14171F] bg-[#F8F9FB]'
                     : 'border-[#E5E8EE] bg-white hover:border-[#CFD5E0]'
                 }`}
               >
                 <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#E5E8EE] bg-white">
-                  <img
-                    src={pack.previewSrc}
-                    alt=""
-                    aria-hidden="true"
-                    className="h-10 w-10 object-contain"
-                  />
+                  {pack.animPreviewSrc && active ? (
+                    <picture className="contents">
+                      <source
+                        srcSet={pack.previewSrc}
+                        media="(prefers-reduced-motion: reduce)"
+                      />
+                      <img
+                        src={pack.animPreviewSrc}
+                        alt=""
+                        aria-hidden="true"
+                        className="me2-avatar-hover h-10 w-10 object-contain"
+                      />
+                    </picture>
+                  ) : (
+                    <img
+                      src={pack.previewSrc}
+                      alt=""
+                      aria-hidden="true"
+                      className="me2-avatar-hover h-10 w-10 object-contain"
+                    />
+                  )}
                 </span>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -170,7 +202,7 @@ export const AvatarSettingsPanel: React.FC = () => {
           <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E5E8EE] bg-[#F8F9FB] px-3.5 py-2.5">
             <div>
               <div className="text-xs font-semibold text-[#12151C]">
-                Perched Desk-Bot on Composer
+                Pip on Composer
               </div>
               <div className="text-[11px] text-[#545B68]">
                 Shows the active helper sitting above your message box
@@ -207,7 +239,7 @@ export const AvatarSettingsPanel: React.FC = () => {
                 key={helper.id}
                 type="button"
                 onClick={() => setSelectedId(helper.id)}
-                className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`group inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                   active
                     ? 'border-[#14171F] bg-[#14171F] text-white'
                     : 'border-[#E5E8EE] bg-[#F8F9FB] text-[#12151C] hover:border-[#CFD5E0]'
@@ -222,13 +254,44 @@ export const AvatarSettingsPanel: React.FC = () => {
 
         <div className="mt-5 grid grid-cols-1 gap-5 rounded-2xl border border-[#E5E8EE] bg-[#F8F9FB] p-4 md:grid-cols-[auto_1fr]">
           {/* Live Preview */}
-          <div className="flex flex-col items-center justify-center rounded-xl border border-[#E5E8EE] bg-white px-6 py-4 text-center">
-            <HelperAvatar helperId={selectedId} size="lg" />
+          <div className="flex flex-col items-center justify-center rounded-xl border border-[#E5E8EE] bg-white px-5 py-4 text-center">
+            <div
+              key={`${selectedId}-${activeVisual.pack ?? appearance.globalPack}-${appearance.globalShape}-${activeVisual.tint ?? 'default'}-${previewMotion}`}
+              className="me2-avatar-pop"
+            >
+              <HelperAvatar
+                helperId={selectedId}
+                size="lg"
+                motion={previewMotion}
+              />
+            </div>
             <div className="mt-2.5 text-xs font-semibold text-[#12151C]">
               {activeVisual.customName?.trim() || activeHelper.name}
             </div>
             <div className="font-mono text-[11px] text-[#767D8A]">
               {activeHelper.handle}
+            </div>
+            <div className="mt-2.5 inline-flex rounded-full border border-[#E5E8EE] bg-[#F8F9FB] p-0.5">
+              {(
+                [
+                  { id: 'idle', label: 'Idle' },
+                  { id: 'active', label: 'Excited' },
+                  { id: 'static', label: 'Still' },
+                ] as { id: AvatarMotionState; label: string }[]
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => setPreviewMotion(mode.id)}
+                  className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer ${
+                    previewMotion === mode.id
+                      ? 'bg-[#14171F] text-white'
+                      : 'text-[#545B68] hover:text-[#12151C]'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -277,6 +340,8 @@ export const AvatarSettingsPanel: React.FC = () => {
                   className="mt-1 h-9 w-full rounded-xl border border-[#E5E8EE] bg-white px-2.5 text-xs text-[#12151C] focus:border-[#B9C1D0] focus:outline-none"
                 >
                   <option value="inherit">Use global pack</option>
+                  <option value="me2_mascots">Pip — Me2 Mascot</option>
+                  <option value="chibi_doodles">Chibi Animal Doodle</option>
                   <option value="spirit_totems">Me2 Spirit Totem</option>
                   <option value="desk_bots">Porcelain Desk-Bot</option>
                   <option value="frosted_icons">Frosted Pastel Icon</option>

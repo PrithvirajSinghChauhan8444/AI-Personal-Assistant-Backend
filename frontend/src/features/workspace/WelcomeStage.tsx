@@ -1,5 +1,4 @@
 import React from 'react';
-import { Me2Emblem } from '../../components/ui/Me2Emblem';
 import { WELCOME_STARTERS, type StarterActionConfig } from '../../data/mockRoutines';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import { StarterCard } from './StarterCard';
@@ -15,10 +14,11 @@ export const WelcomeStage: React.FC = () => {
   return (
     <div className="me2-scroll flex min-h-0 flex-1 flex-col items-center justify-start overflow-y-auto px-4 py-4 sm:justify-center sm:px-8 sm:py-8">
       <div className="w-full max-w-[740px] text-center">
-        <div className="mb-2 flex justify-center sm:mb-3">
-          <Me2Emblem
-            variant="hero"
-            className="me2-animate-emblem h-14 w-14 sm:h-24 sm:w-24"
+        <div className="mb-1 flex justify-center sm:mb-2">
+          <img
+            src="/mascots/pip-avatar-planner.png"
+            alt="Pip, Me2's planning companion"
+            className="me2-pip-float h-[104px] w-[104px] object-contain sm:h-[144px] sm:w-[144px]"
           />
         </div>
 

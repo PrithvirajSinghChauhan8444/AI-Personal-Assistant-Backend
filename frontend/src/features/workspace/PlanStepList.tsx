@@ -59,7 +59,17 @@ export const PlanStepList: React.FC<PlanStepListProps> = ({ steps }) => {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-medium text-[#12151C]">{step.label}</span>
                     <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] text-[#545B68] border border-[#E5E8EE]">
-                      <HelperAvatar helperId={step.helper} size="xs" />
+                      <HelperAvatar
+                        helperId={step.helper}
+                        size="xs"
+                        motion={
+                          step.status === 'running'
+                            ? 'active'
+                            : step.status === 'waiting_approval'
+                              ? 'alert'
+                              : 'static'
+                        }
+                      />
                       {helper.shortLabel}
                     </span>
                   </div>

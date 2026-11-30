@@ -186,7 +186,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
                   key={helper.id}
                   type="button"
                   onClick={() => handleQuickHelper(helper.id)}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-[13px] font-medium text-[#545B68] transition-colors hover:bg-[#EFF1F5] hover:text-[#12151C] cursor-pointer"
+                  className="group flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-[13px] font-medium text-[#545B68] transition-colors hover:bg-[#EFF1F5] hover:text-[#12151C] cursor-pointer"
                 >
                   <HelperAvatar helperId={helper.id} size="xs" />
                   <span className="truncate">{helper.label}</span>
@@ -195,7 +195,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
               <button
                 type="button"
                 onClick={() => handleNavClick('helpers')}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-[13px] transition-colors cursor-pointer ${
+                className={`group flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-[13px] transition-colors cursor-pointer ${
                   activeRoute === 'helpers'
                     ? 'bg-white font-semibold text-[#12151C]'
                     : 'font-medium text-[#545B68] hover:bg-[#EFF1F5] hover:text-[#12151C]'
