@@ -67,14 +67,15 @@ type SessionPatch struct {
 
 // ChatMessage represents a single message recorded in the turn history.
 type ChatMessage struct {
-	ID            int64     `json:"id,omitempty"`
-	SessionID     string    `json:"session_id"`
-	TurnID        string    `json:"turn_id"`
-	Role          string    `json:"role"`           // "user", "assistant", "system", "tool"
-	AgentName     string    `json:"agent_name"`     // e.g. "manager", "system", "browser"
-	Content       string    `json:"content"`
-	ToolCallsJSON string    `json:"tool_calls_json,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID              int64     `json:"id,omitempty"`
+	SessionID       string    `json:"session_id"`
+	TurnID          string    `json:"turn_id"`
+	Role            string    `json:"role"`           // "user", "assistant", "system", "tool"
+	AgentName       string    `json:"agent_name"`     // e.g. "manager", "system", "browser"
+	Content         string    `json:"content"`
+	ToolCallsJSON   string    `json:"tool_calls_json,omitempty"`
+	AttachmentsJSON string    `json:"attachments_json,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 // CheckpointStatus represents the approval state of a paused turn.

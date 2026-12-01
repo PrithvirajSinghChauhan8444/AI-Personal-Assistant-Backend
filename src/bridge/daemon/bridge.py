@@ -290,6 +290,7 @@ class PythonBridgeDaemon(PipeEmitterProtocol, PipeReaderProtocol):
         target_agent = payload.get("target_agent", "system")
         prompt = payload.get("prompt", "")
         history = payload.get("messages", [])
+        attachments = payload.get("attachments", [])
 
         if target_agent == "echo":
             await emitter.emit_thought(frame.turn_id, "echo", f"Processing echo prompt: {prompt}")
@@ -350,4 +351,5 @@ class PythonBridgeDaemon(PipeEmitterProtocol, PipeReaderProtocol):
             pipe_emitter=emitter,
             pipe_reader=reader,
             memory_engine=self.memory_engine,
+            attachments=attachments,
         )

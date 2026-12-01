@@ -36,6 +36,7 @@ class SummarizerAgent:
         pipe_reader: Optional[PipeReaderProtocol] = None,
         memory_engine: Optional[MemoryEngineProtocol] = None,
         max_iterations: int = 0,
+        attachments: Optional[List[Dict[str, Any]]] = None,
     ) -> AgentTurnResult:
         """Executes a cognitive turn to synthesize task outputs into a human-readable final message."""
         effective_prompt = compose_agent_system_prompt(
@@ -58,6 +59,7 @@ class SummarizerAgent:
             conversation_history=history or [],
             available_tools=self.tools,
             max_iterations=max_iterations,
+            attachments=list(attachments) if attachments else [],
         )
 
         return await run_worker_agent(

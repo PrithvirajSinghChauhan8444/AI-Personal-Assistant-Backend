@@ -237,7 +237,7 @@ func (s *SQLiteStore) GetSessionHistoryAfter(ctx context.Context, sessionID stri
 	}
 
 	query := `
-	SELECT id, session_id, turn_id, role, agent_name, content, COALESCE(tool_calls_json, '') AS tool_calls_json, created_at
+	SELECT id, session_id, turn_id, role, agent_name, content, COALESCE(tool_calls_json, '') AS tool_calls_json, COALESCE(attachments_json, '') AS attachments_json, created_at
 	FROM messages
 	WHERE session_id = ? AND id > ?
 	ORDER BY id ASC
@@ -261,6 +261,7 @@ func (s *SQLiteStore) GetSessionHistoryAfter(ctx context.Context, sessionID stri
 			&m.AgentName,
 			&m.Content,
 			&m.ToolCallsJSON,
+			&m.AttachmentsJSON,
 			&m.CreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan chat message: %w", err)
@@ -402,7 +403,7 @@ func (s *SQLiteStore) ForkSession(
 
 func selectMessagesForFork(ctx context.Context, tx *sql.Tx, sourceSessionID string, upToMessageID int64) ([]ChatMessage, error) {
 	query := `
-	SELECT id, turn_id, role, agent_name, content, COALESCE(tool_calls_json, ''), created_at
+	SELECT id, turn_id, role, agent_name, content, COALESCE(tool_calls_json, ''), COALESCE(attachments_json, ''), created_at
 	FROM messages
 	WHERE session_id = ?
 	ORDER BY id ASC;
@@ -410,7 +411,7 @@ func selectMessagesForFork(ctx context.Context, tx *sql.Tx, sourceSessionID stri
 	args := []any{sourceSessionID}
 	if upToMessageID > 0 {
 		query = `
-		SELECT id, turn_id, role, agent_name, content, COALESCE(tool_calls_json, ''), created_at
+		SELECT id, turn_id, role, agent_name, content, COALESCE(tool_calls_json, ''), COALESCE(attachments_json, ''), created_at
 		FROM messages
 		WHERE session_id = ? AND id <= ?
 		ORDER BY id ASC;
@@ -427,7 +428,7 @@ func selectMessagesForFork(ctx context.Context, tx *sql.Tx, sourceSessionID stri
 	var msgs []ChatMessage
 	for rows.Next() {
 		var m ChatMessage
-		if err := rows.Scan(&m.ID, &m.TurnID, &m.Role, &m.AgentName, &m.Content, &m.ToolCallsJSON, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.TurnID, &m.Role, &m.AgentName, &m.Content, &m.ToolCallsJSON, &m.AttachmentsJSON, &m.CreatedAt); err != nil {
 			return nil, fmt.Errorf("failed to scan source message for fork: %w", err)
 		}
 		msgs = append(msgs, m)
@@ -437,12 +438,12 @@ func selectMessagesForFork(ctx context.Context, tx *sql.Tx, sourceSessionID stri
 
 func copyMessagesToSession(ctx context.Context, tx *sql.Tx, targetSessionID string, msgs []ChatMessage, srcSummaryUpToID int64) (int64, error) {
 	stmt := `
-	INSERT INTO messages (session_id, turn_id, role, agent_name, content, tool_calls_json, created_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?);
+	INSERT INTO messages (session_id, turn_id, role, agent_name, content, tool_calls_json, attachments_json, created_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 	`
 	var newSummaryUpToID int64
 	for _, m := range msgs {
-		res, err := tx.ExecContext(ctx, stmt, targetSessionID, m.TurnID, m.Role, m.AgentName, m.Content, m.ToolCallsJSON, m.CreatedAt)
+		res, err := tx.ExecContext(ctx, stmt, targetSessionID, m.TurnID, m.Role, m.AgentName, m.Content, m.ToolCallsJSON, m.AttachmentsJSON, m.CreatedAt)
 		if err != nil {
 			return 0, fmt.Errorf("failed to copy forked message: %w", err)
 		}

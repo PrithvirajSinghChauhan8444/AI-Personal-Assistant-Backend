@@ -55,6 +55,7 @@ class CuriosityAgent(BaseAgent):
         history: Optional[List[Dict[str, Any]]] = None,
         max_iterations: Optional[int] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        attachments: Optional[List[Dict[str, Any]]] = None,
     ) -> AgentContext:
         ctx = super().create_context(
             session_id=session_id,
@@ -63,6 +64,7 @@ class CuriosityAgent(BaseAgent):
             history=history,
             max_iterations=max_iterations,
             metadata=metadata,
+            attachments=attachments,
         )
         # Ensure current vault grounding is visible if memory_engine wasn't attached on __init__
         if "=== User Context and Memory Grounding ===" not in ctx.system_prompt:
@@ -94,6 +96,7 @@ class CuriosityAgent(BaseAgent):
         max_iterations: Optional[int] = None,
         metadata: Optional[Dict[str, Any]] = None,
         tool_dispatcher: Optional[ToolDispatcher] = None,
+        attachments: Optional[List[Dict[str, Any]]] = None,
     ) -> AgentTurnResult:
         if memory_engine is not None and self._memory_engine is None:
             self._memory_engine = memory_engine
@@ -110,6 +113,7 @@ class CuriosityAgent(BaseAgent):
             max_iterations=max_iterations,
             metadata=metadata,
             tool_dispatcher=tool_dispatcher,
+            attachments=attachments,
         )
 
     async def run_standalone(

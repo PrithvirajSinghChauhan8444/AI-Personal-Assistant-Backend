@@ -120,7 +120,11 @@ class ReActEngine:
             "tokens_streamed": 0,
         }
 
-        messages = _build_initial_messages(ctx.conversation_history, ctx.user_prompt)
+        messages = _build_initial_messages(
+            ctx.conversation_history,
+            ctx.user_prompt,
+            attachments=ctx.attachments,
+        )
 
         tool_schemas = [t.to_dict() for t in ctx.available_tools] if ctx.available_tools else None
         iterations = 0
@@ -419,8 +423,34 @@ def _trim_messages_to_window(
     return [messages[0]] + messages[start_idx:]
 
 
+def _build_user_turn_message(
+    content: str,
+    attachments: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Constructs the initial user message, attaching multimodal specs only when present."""
+    msg: Dict[str, Any] = {"role": "user", "content": content}
+    if attachments:
+        msg["attachments"] = list(attachments)
+    return msg
+
+
+def _format_history_attachments(raw_attachments: Any) -> str:
+    """Formats historical attachment names for compact read-only reference."""
+    if not isinstance(raw_attachments, list) or not raw_attachments:
+        return ""
+    names: List[str] = []
+    for item in raw_attachments:
+        if isinstance(item, dict):
+            label = item.get("filename") or item.get("path") or item.get("url") or "attachment"
+            names.append(str(label))
+    return f" [attachments: {', '.join(names)}]" if names else ""
+
+
 def _build_initial_messages(
-    history: List[Dict[str, Any]], user_prompt: str, max_turns: int = 6
+    history: List[Dict[str, Any]],
+    user_prompt: str,
+    max_turns: int = 6,
+    attachments: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """Packages prior conversation history as read-only reference instead of raw assistant turns.
 
@@ -428,7 +458,7 @@ def _build_initial_messages(
     references stay resolvable while preventing smaller models from re-answering earlier turns.
     """
     if not history:
-        return [{"role": "user", "content": user_prompt}]
+        return [_build_user_turn_message(user_prompt, attachments)]
 
     recent = history[-max_turns:]
     ref_lines: List[str] = []
@@ -436,15 +466,16 @@ def _build_initial_messages(
     for idx, msg in enumerate(recent):
         role = str(msg.get("role", "unknown")).strip()
         content = str(msg.get("content", "")).strip()
-        if not content:
+        att_note = _format_history_attachments(msg.get("attachments"))
+        if not content and not att_note:
             continue
         char_limit = 1500 if idx >= recent_cutoff else 600
         if len(content) > char_limit:
             content = content[: char_limit - 3] + "..."
-        ref_lines.append(f"- [{role}]: {content}")
+        ref_lines.append(f"- [{role}]: {content}{att_note}")
 
     if not ref_lines:
-        return [{"role": "user", "content": user_prompt}]
+        return [_build_user_turn_message(user_prompt, attachments)]
 
     packaged_prompt = (
         "[Prior Conversation Reference — READ ONLY. Do NOT repeat, mimic, or re-answer "
@@ -453,7 +484,7 @@ def _build_initial_messages(
         + "\n\n[Current Subtask — Complete this end-to-end before replying]\n"
         + user_prompt
     )
-    return [{"role": "user", "content": packaged_prompt}]
+    return [_build_user_turn_message(packaged_prompt, attachments)]
 
 
 async def run_worker_agent(

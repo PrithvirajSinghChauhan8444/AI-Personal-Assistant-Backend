@@ -12,14 +12,16 @@ import (
 
 // TurnExecutionInput encapsulates the resolved execution context passed to an executor.
 type TurnExecutionInput struct {
-	SessionID   string
-	TurnID      string
-	TraceID     string
-	Decision    router.RouteDecision
-	Prompt      string
-	History     []session.ChatMessage
-	Trigger     gateway.TriggerType
-	AllowedCaps []string
+	SessionID     string
+	TurnID        string
+	TraceID       string
+	Decision      router.RouteDecision
+	Prompt        string
+	Attachments   []gateway.MediaAttachment
+	History       []session.ChatMessage
+	Trigger       gateway.TriggerType
+	AllowedCaps   []string
+	HITLRequester HITLRequester
 }
 
 // TurnExecutor defines the contract for executing cognitive turns.

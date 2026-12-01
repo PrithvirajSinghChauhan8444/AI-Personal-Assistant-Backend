@@ -56,6 +56,7 @@ class MemoryAgent:
         pipe_reader: Optional[PipeReaderProtocol] = None,
         memory_engine: Optional[MemoryEngineProtocol] = None,
         max_iterations: int = 0,
+        attachments: Optional[List[Dict[str, Any]]] = None,
     ) -> AgentTurnResult:
         """Runs an autonomous execution turn for the memory worker."""
         active_memory = memory_engine or self.memory_engine
@@ -80,6 +81,7 @@ class MemoryAgent:
             conversation_history=history or [],
             available_tools=self.tools,
             max_iterations=max_iterations,
+            attachments=list(attachments) if attachments else [],
         )
 
         return await run_worker_agent(

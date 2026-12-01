@@ -21,12 +21,21 @@ type HITLRequest struct {
 	SessionID        string
 	TurnID           string
 	ToolName         string
+	Reason           string
 	ArgsJSON         string
+	RequiresSecret   bool
+	SecretPrompt     string
 	EventChan        chan<- gateway.OutboundEvent
 	SubtaskID        string
 	Plan             *planner.TaskPlan
 	CompletedOutputs map[string]string
 	TurnContext      *TurnContext
+}
+
+// HITLDecisionRequester extends HITLRequester to return the full user decision including transient secrets.
+type HITLDecisionRequester interface {
+	HITLRequester
+	RequestHITLDecision(ctx context.Context, req HITLRequest) (gateway.HITLResponse, error)
 }
 
 // Host coordinates session lifecycle, SQLite persistence, and forwards turns to the Controller.
@@ -84,13 +93,20 @@ func (h *Host) ExecuteTurn(
 	sess = h.prepareSessionForTurn(ctx, sess, turnID, req.Prompt)
 
 	// 2. Persist user message to SQLite
+	var attachmentsJSON string
+	if len(req.Attachments) > 0 {
+		if rawAtt, serErr := json.Marshal(req.Attachments); serErr == nil {
+			attachmentsJSON = string(rawAtt)
+		}
+	}
 	userMsg := session.ChatMessage{
-		SessionID: sess.SessionID,
-		TurnID:    turnID,
-		Role:      "user",
-		AgentName: "user",
-		Content:   req.Prompt,
-		CreatedAt: time.Now().UTC(),
+		SessionID:       sess.SessionID,
+		TurnID:          turnID,
+		Role:            "user",
+		AgentName:       "user",
+		Content:         req.Prompt,
+		AttachmentsJSON: attachmentsJSON,
+		CreatedAt:       time.Now().UTC(),
 	}
 	if err := h.store.AppendMessage(ctx, userMsg); err != nil {
 		return fmt.Errorf("failed to record user message: %w", err)
@@ -126,6 +142,7 @@ func (h *Host) ExecuteTurn(
 		TurnID:              turnID,
 		TraceID:             req.TraceID,
 		Prompt:              req.Prompt,
+		Attachments:         req.Attachments,
 		TargetAgent:         targetAgent,
 		Trigger:             req.Trigger,
 		AllowedCapabilities: req.AllowedCapabilities,
@@ -166,6 +183,12 @@ func (h *Host) prepareSessionForTurn(ctx context.Context, sess *session.Session,
 
 // RequestHITL creates a persistent checkpoint in SQLite and alerts the client.
 func (h *Host) RequestHITL(ctx context.Context, req HITLRequest) (bool, error) {
+	resp, err := h.RequestHITLDecision(ctx, req)
+	return resp.Approved, err
+}
+
+// RequestHITLDecision creates a persistent checkpoint in SQLite, prompts the client, and returns the decision.
+func (h *Host) RequestHITLDecision(ctx context.Context, req HITLRequest) (gateway.HITLResponse, error) {
 	requestID := fmt.Sprintf("req_%s", uuid.New().String())
 
 	turnStateJSON := fmt.Sprintf(`{"turn_id":%q,"tool_name":%q}`, req.TurnID, req.ToolName)
@@ -198,12 +221,17 @@ func (h *Host) RequestHITL(ctx context.Context, req HITLRequest) (bool, error) {
 		UpdatedAt:       time.Now().UTC(),
 	}
 	if err := h.store.SaveCheckpoint(ctx, cp); err != nil {
-		return false, fmt.Errorf("failed to save checkpoint: %w", err)
+		return gateway.HITLResponse{}, fmt.Errorf("failed to save checkpoint: %w", err)
 	}
 
 	respCh := make(chan gateway.HITLResponse, 1)
 	h.pendingHITL.Store(requestID, respCh)
 	defer h.pendingHITL.Delete(requestID)
+
+	reason := req.Reason
+	if reason == "" {
+		reason = fmt.Sprintf("Execution of %q requires human confirmation.", req.ToolName)
+	}
 
 	req.EventChan <- gateway.OutboundEvent{
 		SessionID: req.SessionID,
@@ -212,16 +240,18 @@ func (h *Host) RequestHITL(ctx context.Context, req HITLRequest) (bool, error) {
 		HITL: &gateway.HITLApprovalPrompt{
 			RequestID:        requestID,
 			ToolName:         req.ToolName,
-			Reason:           fmt.Sprintf("Execution of %q requires human confirmation.", req.ToolName),
+			Reason:           reason,
 			ArgumentsJSON:    req.ArgsJSON,
 			AvailableChoices: []string{"Approve", "Deny"},
+			RequiresSecret:   req.RequiresSecret,
+			SecretPrompt:     req.SecretPrompt,
 		},
 	}
 
 	select {
 	case <-ctx.Done():
 		_ = h.store.UpdateCheckpointStatus(context.Background(), requestID, session.CheckpointCancelled)
-		return false, ctx.Err()
+		return gateway.HITLResponse{}, ctx.Err()
 	case resp := <-respCh:
 		auditStatus := "HITL_APPROVED"
 		if !resp.Approved {
@@ -235,7 +265,7 @@ func (h *Host) RequestHITL(ctx context.Context, req HITLRequest) (bool, error) {
 			Status:    auditStatus,
 			CreatedAt: time.Now().UTC(),
 		})
-		return resp.Approved, nil
+		return resp, nil
 	}
 }
 

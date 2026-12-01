@@ -49,11 +49,20 @@ type ReadyPayload struct {
 	SupportedAgents []string `json:"supported_agents,omitempty"`
 }
 
+// MediaAttachment represents a multimodal attachment forwarded over the IPC bridge.
+type MediaAttachment struct {
+	Path     string `json:"path,omitempty"`
+	MimeType string `json:"mime_type,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	URL      string `json:"url,omitempty"`
+}
+
 // ChatMessage represents a single message in the conversation history.
 type ChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-	Name    string `json:"name,omitempty"`
+	Role        string            `json:"role"`
+	Content     string            `json:"content"`
+	Name        string            `json:"name,omitempty"`
+	Attachments []MediaAttachment `json:"attachments,omitempty"`
 }
 
 // ToolManifest defines a tool capability schema passed to the model.
@@ -65,11 +74,12 @@ type ToolManifest struct {
 
 // StartTurnPayload initiates a reasoning turn in Python.
 type StartTurnPayload struct {
-	TargetAgent string         `json:"target_agent"`
-	Prompt      string         `json:"prompt"`
-	Messages    []ChatMessage  `json:"messages"`
-	Context     map[string]any `json:"context,omitempty"`
-	Tools       []ToolManifest `json:"tools,omitempty"`
+	TargetAgent string            `json:"target_agent"`
+	Prompt      string            `json:"prompt"`
+	Messages    []ChatMessage     `json:"messages"`
+	Context     map[string]any    `json:"context,omitempty"`
+	Tools       []ToolManifest    `json:"tools,omitempty"`
+	Attachments []MediaAttachment `json:"attachments,omitempty"`
 }
 
 // AgentThoughtPayload carries internal agent reasoning tokens or steps.

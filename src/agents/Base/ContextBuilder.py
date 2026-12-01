@@ -32,6 +32,7 @@ class ContextBuilder:
         base_metadata: Optional[Dict[str, Any]] = None,
         override_metadata: Optional[Dict[str, Any]] = None,
         local_handlers: Optional[Dict[str, Any]] = None,
+        attachments: Optional[List[Dict[str, Any]]] = None,
     ) -> AgentContext:
         """Validates identifiers and packages execution parameters into an AgentContext."""
         cls.validate_identifiers(session_id, turn_id)
@@ -55,4 +56,5 @@ class ContextBuilder:
             max_iterations=max_iterations,
             metadata=merged_metadata,
             local_handlers=handlers,
+            attachments=list(attachments) if attachments else [],
         )

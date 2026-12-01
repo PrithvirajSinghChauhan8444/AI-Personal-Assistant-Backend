@@ -55,15 +55,38 @@ class ReadyPayload:
 
 
 @dataclass
+class MediaAttachment:
+    path: Optional[str] = None
+    mime_type: Optional[str] = None
+    filename: Optional[str] = None
+    url: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        data: Dict[str, Any] = {}
+        if self.path:
+            data["path"] = self.path
+        if self.mime_type:
+            data["mime_type"] = self.mime_type
+        if self.filename:
+            data["filename"] = self.filename
+        if self.url:
+            data["url"] = self.url
+        return data
+
+
+@dataclass
 class ChatMessage:
     role: str
     content: str
     name: Optional[str] = None
+    attachments: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
-        data = {"role": self.role, "content": self.content}
+        data: Dict[str, Any] = {"role": self.role, "content": self.content}
         if self.name:
             data["name"] = self.name
+        if self.attachments:
+            data["attachments"] = self.attachments
         return data
 
 
@@ -74,6 +97,7 @@ class StartTurnPayload:
     messages: List[Dict[str, Any]] = field(default_factory=list)
     context: Dict[str, Any] = field(default_factory=dict)
     tools: List[Dict[str, Any]] = field(default_factory=list)
+    attachments: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

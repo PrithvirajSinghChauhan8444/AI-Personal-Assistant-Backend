@@ -28,6 +28,7 @@ type TurnContext struct {
 	TurnID              string
 	TraceID             string
 	Prompt              string
+	Attachments         []gateway.MediaAttachment
 	TargetAgent         string
 	Trigger             gateway.TriggerType
 	AllowedCapabilities []string
@@ -781,14 +782,16 @@ func (c *Controller) executeSubTask(
 	}()
 
 	input := TurnExecutionInput{
-		SessionID:   turn.SessionID,
-		TurnID:      subtaskTurnID,
-		TraceID:     turn.TraceID,
-		Decision:    taskDecision,
-		Prompt:      taskPrompt,
-		History:     turn.History,
-		Trigger:     turn.Trigger,
-		AllowedCaps: turn.AllowedCapabilities,
+		SessionID:     turn.SessionID,
+		TurnID:        subtaskTurnID,
+		TraceID:       turn.TraceID,
+		Decision:      taskDecision,
+		Prompt:        taskPrompt,
+		Attachments:   turn.Attachments,
+		History:       turn.History,
+		Trigger:       turn.Trigger,
+		AllowedCaps:   turn.AllowedCapabilities,
+		HITLRequester: c.hitlRequester,
 	}
 
 	err := c.executor.Execute(ctx, input, interceptorCh)

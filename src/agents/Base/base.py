@@ -192,9 +192,19 @@ class BaseAgent:
         max_iterations: Optional[int] = None,
         metadata: Optional[Dict[str, Any]] = None,
         tool_dispatcher: Optional[ToolDispatcher] = None,
+        attachments: Optional[List[Dict[str, Any]]] = None,
     ) -> AgentTurnResult:
         """Executes an autonomous turn delegating to the ReAct engine."""
-        ctx = self.create_context(session_id, turn_id, prompt, history, max_iterations, metadata)
+        ctx = self.create_context(
+            session_id,
+            turn_id,
+            prompt,
+            history,
+            max_iterations,
+            metadata,
+        )
+        if attachments:
+            ctx.attachments = list(attachments)
         self.before_turn(ctx)
         try:
             result = await run_worker_agent(
@@ -228,6 +238,7 @@ class BaseAgent:
         history: Optional[List[Dict[str, Any]]] = None,
         max_iterations: Optional[int] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        attachments: Optional[List[Dict[str, Any]]] = None,
     ) -> AgentContext:
         local_handlers = getattr(self, "local_handlers", {})
         base_prompt = self.get_system_prompt()
@@ -256,6 +267,7 @@ class BaseAgent:
             base_metadata=self._metadata,
             override_metadata=metadata,
             local_handlers=local_handlers,
+            attachments=attachments,
         )
 
     # Validation & Diagnostics (Delegates to subsystems)

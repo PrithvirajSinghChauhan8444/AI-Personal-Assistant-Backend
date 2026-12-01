@@ -145,7 +145,17 @@ func DefaultAutonomousCapabilities() []string {
 
 // NormalizeInbound validates and standardizes an inbound request into an InboundTurnRequest.
 func NormalizeInbound(raw InboundTurnRequest) (InboundTurnRequest, error) {
-	sanitizedPrompt, err := sanitizePrompt(raw.Prompt)
+	attachments, err := normalizeAttachments(raw.Attachments)
+	if err != nil {
+		return InboundTurnRequest{}, err
+	}
+
+	promptInput := raw.Prompt
+	if strings.TrimSpace(promptInput) == "" && len(attachments) > 0 {
+		promptInput = "Analyze the attached media."
+	}
+
+	sanitizedPrompt, err := sanitizePrompt(promptInput)
 	if err != nil {
 		return InboundTurnRequest{}, err
 	}
@@ -190,7 +200,32 @@ func NormalizeInbound(raw InboundTurnRequest) (InboundTurnRequest, error) {
 		SpanID:              spanID,
 		ReceivedAt:          receivedAt,
 		Prompt:              cleanPrompt,
+		Attachments:         attachments,
 	}, nil
+}
+
+func normalizeAttachments(raw []MediaAttachment) ([]MediaAttachment, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	cleaned := make([]MediaAttachment, 0, len(raw))
+	for _, att := range raw {
+		if strings.Contains(att.Path, "\u0000") || strings.Contains(att.URL, "\u0000") ||
+			strings.Contains(att.MimeType, "\u0000") || strings.Contains(att.Filename, "\u0000") {
+			return nil, ErrIllegalCharacters
+		}
+		norm := MediaAttachment{
+			Path:     strings.TrimSpace(att.Path),
+			MimeType: strings.TrimSpace(att.MimeType),
+			Filename: strings.TrimSpace(att.Filename),
+			URL:      strings.TrimSpace(att.URL),
+		}
+		if norm.Path == "" && norm.URL == "" {
+			continue
+		}
+		cleaned = append(cleaned, norm)
+	}
+	return cleaned, nil
 }
 
 func sanitizePrompt(raw string) (string, error) {

@@ -20,6 +20,14 @@ const (
 	TriggerAutonomous  TriggerType = "AUTONOMOUS"  // Background watcher or daemon
 )
 
+// MediaAttachment represents a non-text file or media URL attached to an inbound turn.
+type MediaAttachment struct {
+	Path     string `json:"path,omitempty"`
+	MimeType string `json:"mime_type,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	URL      string `json:"url,omitempty"`
+}
+
 // InboundTurnRequest is the normalized struct passed from Layer 1 to Layer 2.
 type InboundTurnRequest struct {
 	// Identity & Session Conduit
@@ -40,7 +48,8 @@ type InboundTurnRequest struct {
 	ReceivedAt time.Time `json:"received_at"`
 
 	// Content
-	Prompt string `json:"prompt"` // Cleaned user prompt (stripped of @agent prefix)
+	Prompt      string            `json:"prompt"`                // Cleaned user prompt (stripped of @agent prefix)
+	Attachments []MediaAttachment `json:"attachments,omitempty"` // Optional multimodal attachments
 }
 
 // ExecutionPhase represents the active operational stage of the cognitive core.
@@ -258,6 +267,8 @@ type HITLApprovalPrompt struct {
 	Reason           string   `json:"reason"`
 	ArgumentsJSON    string   `json:"arguments_json"`
 	AvailableChoices []string `json:"available_choices"` // e.g. ["Approve", "Deny"]
+	RequiresSecret   bool     `json:"requires_secret,omitempty"`
+	SecretPrompt     string   `json:"secret_prompt,omitempty"`
 }
 
 // HITLResponse is captured by Layer 1 when user approves or denies an action.
@@ -266,6 +277,7 @@ type HITLResponse struct {
 	SessionID    string    `json:"session_id"`
 	Approved     bool      `json:"approved"`
 	UserFeedback string    `json:"user_feedback,omitempty"` // Optional modification or rationale
+	Secret       string    `json:"-"`                       // Transient secret (e.g. sudo password); never serialized or persisted
 	RespondedAt  time.Time `json:"responded_at"`
 }
 

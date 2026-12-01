@@ -98,6 +98,7 @@ func (s *SQLiteStore) initializePragmasAndSchema() error {
 		agent_name TEXT NOT NULL,
 		content TEXT NOT NULL,
 		tool_calls_json TEXT,
+		attachments_json TEXT,
 		created_at TIMESTAMP NOT NULL
 	);
 
@@ -135,6 +136,9 @@ func (s *SQLiteStore) initializePragmasAndSchema() error {
 	}
 
 	if err := s.ensureSessionColumns(); err != nil {
+		return err
+	}
+	if err := s.ensureMessageColumns(); err != nil {
 		return err
 	}
 
@@ -187,6 +191,19 @@ func (s *SQLiteStore) ensureSessionColumns() error {
 		`)
 		if err != nil {
 			return fmt.Errorf("failed to backfill sessions.message_count: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *SQLiteStore) ensureMessageColumns() error {
+	existing, err := s.getTableColumns("messages")
+	if err != nil {
+		return err
+	}
+	if !existing["attachments_json"] {
+		if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT ''"); err != nil {
+			return fmt.Errorf("failed to migrate messages.attachments_json: %w", err)
 		}
 	}
 	return nil
@@ -262,8 +279,8 @@ func (s *SQLiteStore) AppendMessage(ctx context.Context, msg ChatMessage) error 
 	defer func() { _ = tx.Rollback() }()
 
 	insertQuery := `
-	INSERT INTO messages (session_id, turn_id, role, agent_name, content, tool_calls_json, created_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?);
+	INSERT INTO messages (session_id, turn_id, role, agent_name, content, tool_calls_json, attachments_json, created_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 	`
 	if _, err := tx.ExecContext(ctx, insertQuery,
 		msg.SessionID,
@@ -272,6 +289,7 @@ func (s *SQLiteStore) AppendMessage(ctx context.Context, msg ChatMessage) error 
 		msg.AgentName,
 		msg.Content,
 		msg.ToolCallsJSON,
+		msg.AttachmentsJSON,
 		msg.CreatedAt,
 	); err != nil {
 		return fmt.Errorf("failed to append message to session %q: %w", msg.SessionID, err)
@@ -300,9 +318,9 @@ func (s *SQLiteStore) GetSessionHistory(ctx context.Context, sessionID string, l
 	}
 
 	query := `
-	SELECT id, session_id, turn_id, role, agent_name, content, tool_calls_json, created_at
+	SELECT id, session_id, turn_id, role, agent_name, content, tool_calls_json, attachments_json, created_at
 	FROM (
-		SELECT id, session_id, turn_id, role, agent_name, content, COALESCE(tool_calls_json, '') AS tool_calls_json, created_at
+		SELECT id, session_id, turn_id, role, agent_name, content, COALESCE(tool_calls_json, '') AS tool_calls_json, COALESCE(attachments_json, '') AS attachments_json, created_at
 		FROM messages
 		WHERE session_id = ?
 		ORDER BY id DESC
@@ -328,6 +346,7 @@ func (s *SQLiteStore) GetSessionHistory(ctx context.Context, sessionID string, l
 			&m.AgentName,
 			&m.Content,
 			&m.ToolCallsJSON,
+			&m.AttachmentsJSON,
 			&m.CreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan chat message: %w", err)

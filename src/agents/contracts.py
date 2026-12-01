@@ -95,6 +95,7 @@ class AgentContext:
     max_iterations: int = 0
     metadata: Dict[str, Any] = field(default_factory=dict)
     local_handlers: Dict[str, Any] = field(default_factory=dict)
+    attachments: List[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
