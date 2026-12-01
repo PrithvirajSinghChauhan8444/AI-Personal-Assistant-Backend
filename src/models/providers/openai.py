@@ -6,8 +6,10 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from uuid import uuid4
 
 from ..base import BaseLLMClient
+from ..multimodal import build_openai_content
 from ..types import (
     AuthenticationError,
+    ModelEngineError,
     ProviderConnectionError,
     QuotaExceededError,
     StreamChunk,
@@ -84,13 +86,50 @@ class OpenAIClient(BaseLLMClient):
             self._handle_exception(exc)
 
     def _build_messages(self, system_prompt: str, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Prepend system prompt if provided."""
+        """Formats system prompt, chat messages, tool calls, and multimodal attachments for OpenAI."""
         result: List[Dict[str, Any]] = []
         if system_prompt:
             result.append({"role": "system", "content": system_prompt})
+
         for msg in messages:
-            result.append({"role": msg.get("role", "user"), "content": str(msg.get("content", ""))})
+            role = msg.get("role", "user")
+            text = str(msg.get("content", ""))
+
+            if role == "tool":
+                result.append({
+                    "role": "tool",
+                    "tool_call_id": msg.get("tool_call_id") or msg.get("call_id") or "",
+                    "content": text,
+                })
+                continue
+
+            entry: Dict[str, Any] = {
+                "role": role,
+                "content": build_openai_content(text, msg.get("attachments")),
+            }
+            if msg.get("tool_calls"):
+                entry["tool_calls"] = self._format_tool_calls(msg["tool_calls"])
+            result.append(entry)
+
         return result
+
+    @staticmethod
+    def _format_tool_calls(tool_calls: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Normalizes tool call dictionaries into OpenAI chat completions schema."""
+        formatted: List[Dict[str, Any]] = []
+        for tc in tool_calls:
+            fn = tc.get("function", {})
+            args = fn.get("arguments", {})
+            args_str = args if isinstance(args, str) else json.dumps(args)
+            formatted.append({
+                "id": tc.get("id", ""),
+                "type": "function",
+                "function": {
+                    "name": fn.get("name", ""),
+                    "arguments": args_str,
+                },
+            })
+        return formatted
 
     def _build_kwargs(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
         """Assembles arguments for create() call."""
@@ -111,6 +150,8 @@ class OpenAIClient(BaseLLMClient):
 
     def _handle_exception(self, exc: Exception) -> None:
         """Translates OpenAI exceptions to typed errors."""
+        if isinstance(exc, ModelEngineError):
+            raise exc
         err_msg = str(exc).lower()
         if "rate_limit" in err_msg or "429" in err_msg or "insufficient_quota" in err_msg:
             raise QuotaExceededError(f"OpenAI quota/rate limit error: {exc}") from exc

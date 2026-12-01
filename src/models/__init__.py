@@ -5,6 +5,8 @@ from .factory import ModelFactory
 from .types import (
     AuthenticationError,
     ChatMessage,
+    MediaAttachment,
+    MediaType,
     ModelEngineError,
     ModelNotFoundError,
     ModelProvider,
@@ -12,12 +14,15 @@ from .types import (
     QuotaExceededError,
     StreamChunk,
     ToolCallChunk,
+    UnsupportedMediaError,
 )
 
 __all__ = [
     "BaseLLMClient",
     "ModelFactory",
     "ModelProvider",
+    "MediaType",
+    "MediaAttachment",
     "StreamChunk",
     "ToolCallChunk",
     "ChatMessage",
@@ -26,4 +31,5 @@ __all__ = [
     "QuotaExceededError",
     "ModelNotFoundError",
     "ProviderConnectionError",
+    "UnsupportedMediaError",
 ]

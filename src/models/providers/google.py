@@ -8,8 +8,10 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from uuid import uuid4
 
 from ..base import BaseLLMClient
+from ..multimodal import build_google_media_parts
 from ..types import (
     AuthenticationError,
+    ModelEngineError,
     ProviderConnectionError,
     QuotaExceededError,
     StreamChunk,
@@ -62,7 +64,7 @@ class GoogleClient(BaseLLMClient):
         """Streams text deltas, thoughts, and tool call invocations from Gemini with automatic quota fallback."""
         from google.genai import types
 
-        formatted_contents = self._format_messages(types, messages)
+        formatted_contents = await self._format_messages_async(types, messages)
         config = self._build_config(types, system_prompt, tools)
 
         models_to_try = self._candidate_models()
@@ -141,12 +143,16 @@ class GoogleClient(BaseLLMClient):
         system_prompt: str,
         user_prompt: str,
         tools: Optional[List[Dict[str, Any]]] = None,
+        attachments: Optional[List[Any]] = None,
     ) -> str:
         """Generates a complete response, safely discarding partial output on mid-stream fallback."""
         from google.genai import types
 
-        messages = [{"role": "user", "content": user_prompt}]
-        formatted_contents = self._format_messages(types, messages)
+        user_message: Dict[str, Any] = {"role": "user", "content": user_prompt}
+        if attachments:
+            user_message["attachments"] = attachments
+        messages = [user_message]
+        formatted_contents = await self._format_messages_async(types, messages)
         config = self._build_config(types, system_prompt, tools)
         models_to_try = self._candidate_models()
 
@@ -206,51 +212,78 @@ class GoogleClient(BaseLLMClient):
             or "gateway timeout" in err_msg
         )
 
+    async def _format_messages_async(self, types_module: Any, messages: List[Dict[str, Any]]) -> List[Any]:
+        """Converts chat history into Gemini contents, resolving any multimodal attachments."""
+        contents: List[Any] = []
+        call_name_map: Dict[str, str] = {}
+
+        for msg in messages:
+            parts = self._build_base_message_parts(types_module, msg, call_name_map)
+            attachments = msg.get("attachments")
+            if attachments and msg.get("role", "user") != "tool":
+                media_parts = await build_google_media_parts(types_module, self._client, attachments)
+                parts.extend(media_parts)
+            if parts:
+                role = msg.get("role", "user")
+                mapped_role = "user" if role == "tool" else ("model" if role in ("assistant", "model") else "user")
+                contents.append(types_module.Content(role=mapped_role, parts=parts))
+
+        return contents
+
     def _format_messages(self, types_module: Any, messages: List[Dict[str, Any]]) -> List[Any]:
         """Converts generic chat history into Gemini contents format with function call & response support."""
         contents: List[Any] = []
         call_name_map: Dict[str, str] = {}
 
         for msg in messages:
-            role = msg.get("role", "user")
-            content = msg.get("content", "")
-            parts: List[Any] = []
-
-            if role == "tool":
-                call_id = msg.get("tool_call_id") or msg.get("call_id") or ""
-                fn_name = call_name_map.get(call_id, "tool_result")
-                parts.append(
-                    types_module.Part.from_function_response(
-                        name=fn_name,
-                        response={"output": str(content)},
-                    )
-                )
-                contents.append(types_module.Content(role="user", parts=parts))
-                continue
-
-            if content:
-                parts.append(types_module.Part.from_text(text=str(content)))
-
-            tool_calls = msg.get("tool_calls") or []
-            for tc in tool_calls:
-                fn = tc.get("function", {})
-                fn_name = fn.get("name", "")
-                args = fn.get("arguments", {})
-                if isinstance(args, str):
-                    try:
-                        args = json.loads(args)
-                    except Exception:
-                        args = {"raw": args}
-                if tc.get("id"):
-                    call_name_map[tc["id"]] = fn_name
-
-                parts.append(self._build_function_call_part(types_module, fn_name, args, tc.get("thought_signature")))
-
+            parts = self._build_base_message_parts(types_module, msg, call_name_map)
             if parts:
-                mapped_role = "model" if role in ("assistant", "model") else "user"
+                role = msg.get("role", "user")
+                mapped_role = "user" if role == "tool" else ("model" if role in ("assistant", "model") else "user")
                 contents.append(types_module.Content(role=mapped_role, parts=parts))
 
         return contents
+
+    def _build_base_message_parts(
+        self,
+        types_module: Any,
+        msg: Dict[str, Any],
+        call_name_map: Dict[str, str],
+    ) -> List[Any]:
+        """Builds text, function response, and function call parts for a single chat message."""
+        role = msg.get("role", "user")
+        content = msg.get("content", "")
+        parts: List[Any] = []
+
+        if role == "tool":
+            call_id = msg.get("tool_call_id") or msg.get("call_id") or ""
+            fn_name = call_name_map.get(call_id, "tool_result")
+            parts.append(
+                types_module.Part.from_function_response(
+                    name=fn_name,
+                    response={"output": str(content)},
+                )
+            )
+            return parts
+
+        if content:
+            parts.append(types_module.Part.from_text(text=str(content)))
+
+        for tc in msg.get("tool_calls") or []:
+            fn = tc.get("function", {})
+            fn_name = fn.get("name", "")
+            args = fn.get("arguments", {})
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except Exception:
+                    args = {"raw": args}
+            if tc.get("id"):
+                call_name_map[tc["id"]] = fn_name
+
+            parts.append(self._build_function_call_part(types_module, fn_name, args, tc.get("thought_signature")))
+
+        return parts
 
     @staticmethod
     def _build_function_call_part(
@@ -296,6 +329,8 @@ class GoogleClient(BaseLLMClient):
 
     def _handle_exception(self, exc: Exception) -> None:
         """Categorizes and re-raises provider-specific errors into standard typed exceptions."""
+        if isinstance(exc, ModelEngineError):
+            raise exc
         err_msg = str(exc).lower()
         if "429" in err_msg or "quota" in err_msg or "resource_exhausted" in err_msg:
             raise QuotaExceededError(f"Gemini quota exceeded: {exc}") from exc

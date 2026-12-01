@@ -8,8 +8,10 @@ from uuid import uuid4
 import httpx
 
 from ..base import BaseLLMClient
+from ..multimodal import build_anthropic_content
 from ..types import (
     AuthenticationError,
+    ModelEngineError,
     ProviderConnectionError,
     QuotaExceededError,
     StreamChunk,
@@ -68,7 +70,7 @@ class AnthropicClient(BaseLLMClient):
                     async for chunk in self._parse_sse_stream(response):
                         yield chunk
 
-        except (AuthenticationError, QuotaExceededError, ProviderConnectionError):
+        except ModelEngineError:
             raise
         except Exception as exc:
             raise ProviderConnectionError(f"Anthropic connection failure: {exc}") from exc
@@ -79,9 +81,9 @@ class AnthropicClient(BaseLLMClient):
         messages: List[Dict[str, Any]],
         tools: Optional[List[Dict[str, Any]]],
     ) -> Dict[str, Any]:
-        """Formats request body for Anthropic Messages API."""
+        """Formats request body for Anthropic Messages API with multimodal support."""
         formatted_messages = [
-            {"role": msg.get("role", "user"), "content": str(msg.get("content", ""))}
+            self._format_message(msg)
             for msg in messages
             if msg.get("role") != "system"
         ]
@@ -100,6 +102,50 @@ class AnthropicClient(BaseLLMClient):
             payload["tools"] = tools
 
         return payload
+
+    @staticmethod
+    def _format_message(msg: Dict[str, Any]) -> Dict[str, Any]:
+        """Formats a single message including tool results, tool calls, and media blocks."""
+        role = msg.get("role", "user")
+        text = str(msg.get("content", ""))
+
+        if role == "tool":
+            return {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": msg.get("tool_call_id") or msg.get("call_id") or "",
+                        "content": text,
+                    }
+                ],
+            }
+
+        tool_calls = msg.get("tool_calls") or []
+        if role == "assistant" and tool_calls:
+            blocks: List[Dict[str, Any]] = []
+            if text:
+                blocks.append({"type": "text", "text": text})
+            for tc in tool_calls:
+                fn = tc.get("function", {})
+                args = fn.get("arguments", {})
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except json.JSONDecodeError:
+                        args = {"raw": args}
+                blocks.append({
+                    "type": "tool_use",
+                    "id": tc.get("id", ""),
+                    "name": fn.get("name", ""),
+                    "input": args,
+                })
+            return {"role": "assistant", "content": blocks}
+
+        return {
+            "role": role,
+            "content": build_anthropic_content(text, msg.get("attachments")),
+        }
 
     async def _parse_sse_stream(self, response: httpx.Response) -> AsyncIterator[StreamChunk]:
         """Parses Server-Sent Events stream from Anthropic."""

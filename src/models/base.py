@@ -34,9 +34,13 @@ class BaseLLMClient(ABC):
         system_prompt: str,
         user_prompt: str,
         tools: Optional[List[Dict[str, Any]]] = None,
+        attachments: Optional[List[Any]] = None,
     ) -> str:
-        """Convenience method for non-streaming single-turn text generation."""
-        messages = [{"role": "user", "content": user_prompt}]
+        """Convenience method for non-streaming single-turn generation with optional media attachments."""
+        user_message: Dict[str, Any] = {"role": "user", "content": user_prompt}
+        if attachments:
+            user_message["attachments"] = attachments
+        messages = [user_message]
         text_parts: List[str] = []
         async for chunk in self.stream_chat(system_prompt, messages, tools):
             if chunk.text_delta:

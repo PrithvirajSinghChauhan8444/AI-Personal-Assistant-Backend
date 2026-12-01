@@ -8,7 +8,9 @@ from uuid import uuid4
 import httpx
 
 from ..base import BaseLLMClient
+from ..multimodal import build_ollama_message_fields
 from ..types import (
+    ModelEngineError,
     ModelNotFoundError,
     ProviderConnectionError,
     StreamChunk,
@@ -92,7 +94,7 @@ class OllamaClient(BaseLLMClient):
                                 completion_tokens=eval_tokens,
                             )
 
-        except (ModelNotFoundError, ProviderConnectionError):
+        except ModelEngineError:
             raise
         except Exception as exc:
             raise ProviderConnectionError(f"Failed to connect to Ollama at {self.host}: {exc}") from exc
@@ -103,15 +105,23 @@ class OllamaClient(BaseLLMClient):
         messages: List[Dict[str, Any]],
         tools: Optional[List[Dict[str, Any]]],
     ) -> Dict[str, Any]:
-        """Constructs request payload for /api/chat."""
+        """Constructs request payload for /api/chat with optional base64 images."""
         formatted_messages: List[Dict[str, Any]] = []
         if system_prompt:
             formatted_messages.append({"role": "system", "content": system_prompt})
         for msg in messages:
-            formatted_messages.append({
-                "role": msg.get("role", "user"),
-                "content": str(msg.get("content", "")),
-            })
+            role = msg.get("role", "user")
+            text = str(msg.get("content", ""))
+            content, images = build_ollama_message_fields(text, msg.get("attachments"))
+            entry: Dict[str, Any] = {
+                "role": role,
+                "content": content,
+            }
+            if images:
+                entry["images"] = images
+            if msg.get("tool_calls"):
+                entry["tool_calls"] = msg["tool_calls"]
+            formatted_messages.append(entry)
 
         payload: Dict[str, Any] = {
             "model": self.model_name,

@@ -13,6 +13,24 @@ class ModelProvider(str, Enum):
     OLLAMA = "ollama"
 
 
+class MediaType(str, Enum):
+    """Supported multimodal attachment categories."""
+    IMAGE = "image"
+    DOCUMENT = "document"
+    AUDIO = "audio"
+    VIDEO = "video"
+
+
+@dataclass(frozen=True)
+class MediaAttachment:
+    """Represents a non-text attachment passed to a multimodal LLM provider."""
+    path: Optional[str] = None
+    data: Optional[bytes] = None
+    mime_type: Optional[str] = None
+    url: Optional[str] = None
+    filename: Optional[str] = None
+
+
 @dataclass(frozen=True)
 class ToolCallChunk:
     """Represents a tool invocation emitted by the model during a turn."""
@@ -40,6 +58,7 @@ class ChatMessage:
     content: str
     name: Optional[str] = None
     tool_call_id: Optional[str] = None
+    attachments: List[MediaAttachment] = field(default_factory=list)
 
 
 class ModelEngineError(Exception):
@@ -64,4 +83,9 @@ class ModelNotFoundError(ModelEngineError):
 
 class ProviderConnectionError(ModelEngineError):
     """Raised when network communication with the LLM provider fails."""
+    pass
+
+
+class UnsupportedMediaError(ModelEngineError):
+    """Raised when a provider does not natively support a supplied media format."""
     pass
