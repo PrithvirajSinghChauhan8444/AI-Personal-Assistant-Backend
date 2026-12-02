@@ -71,3 +71,22 @@ func ExecutionContextFrom(ctx context.Context) (ExecutionContext, bool) {
 	execCtx, ok := ctx.Value(executionContextKey{}).(ExecutionContext)
 	return execCtx, ok
 }
+
+type sudoSecretContextKey struct{}
+
+// WithSudoSecret attaches a transient sudo password to ctx for single-use elevation.
+func WithSudoSecret(ctx context.Context, secret string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, sudoSecretContextKey{}, secret)
+}
+
+// SudoSecretFrom extracts the transient sudo password from ctx if present.
+func SudoSecretFrom(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	secret, ok := ctx.Value(sudoSecretContextKey{}).(string)
+	return secret, ok && secret != ""
+}

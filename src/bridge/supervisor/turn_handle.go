@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"context"
 	"sync"
 
 	"assistant/src/bridge/protocol"
@@ -10,6 +11,8 @@ import (
 type TurnHandle struct {
 	sessionID    string
 	turnID       string
+	ctx          context.Context
+	confirmHook  ToolConfirmationHandler
 	tokenCh      chan string
 	thoughtCh    chan string
 	toolCallCh   chan protocol.ToolCallPayload
@@ -23,9 +26,19 @@ type TurnHandle struct {
 
 // NewTurnHandle initializes an active turn stream handle with buffered channels.
 func NewTurnHandle(sessionID, turnID string) *TurnHandle {
+	return NewTurnHandleWithOptions(sessionID, turnID, context.Background(), TurnOptions{})
+}
+
+// NewTurnHandleWithOptions initializes a turn handle bound to a cancellation context and per-turn options.
+func NewTurnHandleWithOptions(sessionID, turnID string, ctx context.Context, opts TurnOptions) *TurnHandle {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return &TurnHandle{
 		sessionID:    sessionID,
 		turnID:       turnID,
+		ctx:          ctx,
+		confirmHook:  opts.ConfirmationHandler,
 		tokenCh:      make(chan string, 128),
 		thoughtCh:    make(chan string, 64),
 		toolCallCh:   make(chan protocol.ToolCallPayload, 64),
@@ -33,6 +46,22 @@ func NewTurnHandle(sessionID, turnID string) *TurnHandle {
 		completeCh:   make(chan *protocol.TurnCompletePayload, 1),
 		errCh:        make(chan error, 1),
 	}
+}
+
+// Context returns the turn's lifecycle context.
+func (h *TurnHandle) Context() context.Context {
+	if h == nil || h.ctx == nil {
+		return context.Background()
+	}
+	return h.ctx
+}
+
+// ConfirmationHandler returns the optional per-turn HITL confirmation hook.
+func (h *TurnHandle) ConfirmationHandler() ToolConfirmationHandler {
+	if h == nil {
+		return nil
+	}
+	return h.confirmHook
 }
 
 // SessionID returns the identifier of the conversation session.

@@ -70,6 +70,7 @@ func (t *SysExecTool) Execute(ctx context.Context, argsJSON string) (*tools.Tool
 			"reason":          safety.Reason,
 			"command":         trimmedCmd,
 			"confirmation_id": safety.ConfirmationID,
+			"requires_secret": safety.RequiresSecret,
 			"message":         "This command is potentially destructive and requires user confirmation.",
 		}
 		challengeJSON, _ := json.MarshalIndent(challenge, "", "  ")
@@ -80,29 +81,47 @@ func (t *SysExecTool) Execute(ctx context.Context, argsJSON string) (*tools.Tool
 		}, nil
 	}
 
+	var askpass *sudoAskpassEnv
+	if secret, hasSecret := tools.SudoSecretFrom(ctx); hasSecret {
+		var err error
+		askpass, err = prepareSudoAskpassEnv(secret)
+		if err != nil {
+			return failResult(fmt.Sprintf("failed to initialize sudo askpass helper: %v", err)), nil
+		}
+	}
+
 	shell := resolveShell()
 	logsDir := ensureLogsDirectory(args.Cwd)
 
 	isDetached := args.Detach || args.Background || strings.HasSuffix(trimmedCmd, "&")
 	if isDetached {
-		return t.executeDetached(trimmedCmd, args, shell, logsDir)
+		return t.executeDetached(trimmedCmd, args, shell, logsDir, askpass)
 	}
 
-	return t.executeSynchronous(ctx, trimmedCmd, args, shell, logsDir)
+	if askpass != nil {
+		defer askpass.Cleanup()
+	}
+	return t.executeSynchronous(ctx, trimmedCmd, args, shell, logsDir, askpass)
 }
 
-func (t *SysExecTool) executeDetached(rawCmd string, args SysExecArgs, shell, logsDir string) (*tools.ToolResult, error) {
+func (t *SysExecTool) executeDetached(rawCmd string, args SysExecArgs, shell, logsDir string, askpass *sudoAskpassEnv) (*tools.ToolResult, error) {
 	cleanCmd := strings.TrimSpace(strings.TrimSuffix(rawCmd, "&"))
 	logPath := t.determineLogPath(args.LogFile, cleanCmd, logsDir)
 
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
+		if askpass != nil {
+			askpass.Cleanup()
+		}
 		return failResult(fmt.Sprintf("failed to open background log file %s: %v", logPath, err)), nil
 	}
 
 	cmd := exec.Command(shell, "-c", cleanCmd)
 	if args.Cwd != "" {
 		cmd.Dir = args.Cwd
+	}
+	if askpass != nil {
+		cmd.Env = askpass.ApplyEnv(os.Environ())
 	}
 
 	// Detach into independent session
@@ -118,7 +137,14 @@ func (t *SysExecTool) executeDetached(rawCmd string, args SysExecArgs, shell, lo
 
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
+		if askpass != nil {
+			askpass.Cleanup()
+		}
 		return failResult(fmt.Sprintf("failed to spawn detached process: %v", err)), nil
+	}
+
+	if askpass != nil {
+		go cleanupAskpassAfterDelivery(askpass, 15*time.Second)
 	}
 
 	pid := cmd.Process.Pid
@@ -152,7 +178,17 @@ func (t *SysExecTool) executeDetached(rawCmd string, args SysExecArgs, shell, lo
 	}, nil
 }
 
-func (t *SysExecTool) executeSynchronous(ctx context.Context, cmdStr string, args SysExecArgs, shell, logsDir string) (*tools.ToolResult, error) {
+func cleanupAskpassAfterDelivery(askpass *sudoAskpassEnv, maxWait time.Duration) {
+	timer := time.NewTimer(maxWait)
+	defer timer.Stop()
+	select {
+	case <-askpass.Delivered:
+	case <-timer.C:
+	}
+	askpass.Cleanup()
+}
+
+func (t *SysExecTool) executeSynchronous(ctx context.Context, cmdStr string, args SysExecArgs, shell, logsDir string, askpass *sudoAskpassEnv) (*tools.ToolResult, error) {
 	timeoutSec := sanitizeTimeout(args.TimeoutSeconds)
 	execCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
@@ -172,7 +208,11 @@ func (t *SysExecTool) executeSynchronous(ctx context.Context, cmdStr string, arg
 	}
 
 	// Environment non-interactive guards
-	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive", "PAGER=cat")
+	baseEnv := append(os.Environ(), "DEBIAN_FRONTEND=noninteractive", "PAGER=cat")
+	if askpass != nil {
+		baseEnv = askpass.ApplyEnv(baseEnv)
+	}
+	cmd.Env = baseEnv
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = &stdoutBuf

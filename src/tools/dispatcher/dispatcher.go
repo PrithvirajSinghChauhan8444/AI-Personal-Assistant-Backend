@@ -55,6 +55,7 @@ func RegisterAllTools(registry *tools.ToolRegistry, configDir string) error {
 		fs.NewFsShareFileTool(),
 		fs.NewDocParseTool(),
 		fs.NewAudioTranscribeTool(),
+		fs.NewAudioSpeakToolWithConfig(configDir),
 
 		// Git Category
 		git.NewGitStatusTool(),

@@ -1,9 +1,11 @@
 package sys
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"strings"
 	"sync"
@@ -21,10 +23,11 @@ const (
 
 // RiskAssessment holds the safety evaluation result for a shell command.
 type RiskAssessment struct {
-	Tier            RiskTier `json:"tier"`
-	IsDestructive   bool     `json:"is_destructive"`
-	Reason          string   `json:"reason,omitempty"`
-	ConfirmationID  string   `json:"confirmation_id,omitempty"`
+	Tier           RiskTier `json:"tier"`
+	IsDestructive  bool     `json:"is_destructive"`
+	RequiresSecret bool     `json:"requires_secret,omitempty"`
+	Reason         string   `json:"reason,omitempty"`
+	ConfirmationID string   `json:"confirmation_id,omitempty"`
 }
 
 // confirmationStore tracks pending confirmation IDs with expiration.
@@ -51,6 +54,30 @@ var destructivePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\bchmod\s+-[a-zA-Z]*R\s+777\s+/`),      // recursive root chmod
 }
 
+var (
+	sudoInvocationPattern = regexp.MustCompile(`\bsudo\b`)
+	sudoNonInteractivePat = regexp.MustCompile(`\bsudo\b[^;&|\n]*(\s-n\b|\s--non-interactive\b)`)
+	guiTerminalPrefixPat  = regexp.MustCompile(`^(?:setsid\s+)?(?:kitty|alacritty|foot|wezterm|ghostty|gnome-terminal|konsole|xfce4-terminal|xterm)\b`)
+)
+
+// checkSudoTicketCached reports whether sudo already holds a valid credential timestamp.
+var checkSudoTicketCached = func() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "sudo", "-n", "true").Run() == nil
+}
+
+func needsSudoPassword(trimmed string) bool {
+	if !sudoInvocationPattern.MatchString(trimmed) || sudoNonInteractivePat.MatchString(trimmed) {
+		return false
+	}
+	// Commands explicitly wrapped in a GUI terminal manage their own interactive PTY.
+	if guiTerminalPrefixPat.MatchString(trimmed) {
+		return false
+	}
+	return !checkSudoTicketCached()
+}
+
 // EvaluateCommandSafety classifies the risk tier of a shell command.
 func EvaluateCommandSafety(command string) RiskAssessment {
 	trimmed := strings.TrimSpace(command)
@@ -65,6 +92,7 @@ func EvaluateCommandSafety(command string) RiskAssessment {
 			return RiskAssessment{
 				Tier:           RiskTierDestructive,
 				IsDestructive:  true,
+				RequiresSecret: needsSudoPassword(trimmed),
 				Reason:         fmt.Sprintf("Command matches dangerous/destructive pattern: %s", pattern.String()),
 				ConfirmationID: token,
 			}

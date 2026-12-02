@@ -210,6 +210,8 @@ func (g *Gatekeeper) registerDefaults() {
 		{"config_list_tools", "config"},
 		{"config_get_system", "config"},
 		{"config_list_personas", "config"},
+		{"config_get_speech", "config"},
+		{"audio_speak", "system:hardware"},
 	}
 	for _, t := range lowRiskTools {
 		g.RegisterPolicy(ToolPolicy{
@@ -238,6 +240,7 @@ func (g *Gatekeeper) registerDefaults() {
 		{"config_set_tool_status", "config"},
 		{"config_set_system", "config"},
 		{"config_set_persona", "config"},
+		{"config_set_speech", "config"},
 	}
 	for _, t := range mediumRiskTools {
 		g.RegisterPolicy(ToolPolicy{

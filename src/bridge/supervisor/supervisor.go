@@ -163,11 +163,21 @@ func (s *Supervisor) Stop() error {
 
 // StartTurn initiates a reasoning turn in the Python cognitive daemon.
 func (s *Supervisor) StartTurn(ctx context.Context, sessionID, turnID string, payload *protocol.StartTurnPayload) (*TurnHandle, error) {
+	return s.StartTurnWithOptions(ctx, sessionID, turnID, payload, TurnOptions{})
+}
+
+// StartTurnWithOptions initiates a reasoning turn with per-turn execution hooks.
+func (s *Supervisor) StartTurnWithOptions(
+	ctx context.Context,
+	sessionID, turnID string,
+	payload *protocol.StartTurnPayload,
+	opts TurnOptions,
+) (*TurnHandle, error) {
 	if err := s.EnsureHealthy(ctx); err != nil {
 		return nil, err
 	}
 
-	handle := NewTurnHandle(sessionID, turnID)
+	handle := NewTurnHandleWithOptions(sessionID, turnID, ctx, opts)
 	s.registerTurn(turnID, handle)
 
 	frame, err := protocol.NewMasterFrame(sessionID, turnID, protocol.FrameTypeStartTurn, payload)
@@ -243,60 +253,128 @@ func (s *Supervisor) handleToolCallFrame(frame *protocol.MasterFrame) {
 }
 
 func (s *Supervisor) executeToolCallConcurrently(sessionID, turnID string, call protocol.ToolCallPayload) {
+	handle := s.getTurn(turnID)
 	if s.cfg.ToolExecutor == nil {
-		resPayload := protocol.ToolResultPayload{
-			CallID:   call.CallID,
-			ToolName: call.ToolName,
-			ExitCode: 1,
-			Output:   "error: tool executor not configured in supervisor",
-			IsError:  true,
-		}
-		if handle := s.getTurn(turnID); handle != nil {
-			handle.PushToolResult(resPayload)
-		}
-		s.sendToolResult(sessionID, turnID, resPayload)
+		s.publishToolResult(handle, sessionID, turnID, buildToolResultPayload(call, nil, errors.New("tool executor not configured in supervisor"), 0))
 		return
 	}
 
-	argsBytes, _ := json.Marshal(call.Arguments)
-	argsJSON := string(argsBytes)
+	argsBytes, err := json.Marshal(call.Arguments)
+	if err != nil {
+		s.publishToolResult(handle, sessionID, turnID, buildToolResultPayload(call, nil, fmt.Errorf("invalid tool arguments: %w", err), 0))
+		return
+	}
 
 	startTime := time.Now()
-	res, err := s.cfg.ToolExecutor.ExecuteWithContext(
-		context.Background(),
-		sessionID,
-		turnID,
-		call.CallID,
-		call.ToolName,
-		argsJSON,
-	)
+	res, execErr := s.executeToolWithConfirmation(handle, sessionID, turnID, call, string(argsBytes))
 	duration := time.Since(startTime).Milliseconds()
 
-	resultPayload := protocol.ToolResultPayload{
+	s.publishToolResult(handle, sessionID, turnID, buildToolResultPayload(call, res, execErr, duration))
+}
+
+func (s *Supervisor) executeToolWithConfirmation(
+	handle *TurnHandle,
+	sessionID, turnID string,
+	call protocol.ToolCallPayload,
+	argsJSON string,
+) (*tools.ToolResult, error) {
+	turnCtx := handle.Context()
+	res, err := s.cfg.ToolExecutor.ExecuteWithContext(turnCtx, sessionID, turnID, call.CallID, call.ToolName, argsJSON)
+	if err != nil {
+		return res, err
+	}
+
+	challenge, needsConfirm := parseConfirmationChallenge(res)
+	if !needsConfirm {
+		return res, nil
+	}
+	return s.resolveConfirmationChallenge(turnCtx, handle, sessionID, turnID, call, argsJSON, challenge)
+}
+
+func (s *Supervisor) resolveConfirmationChallenge(
+	ctx context.Context,
+	handle *TurnHandle,
+	sessionID, turnID string,
+	call protocol.ToolCallPayload,
+	argsJSON string,
+	challenge confirmationChallenge,
+) (*tools.ToolResult, error) {
+	confirmHandler := handle.ConfirmationHandler()
+	if confirmHandler == nil {
+		return failedToolResult(call.CallID, fmt.Sprintf("confirmation required for %s (%s), but no approval handler is available", call.ToolName, challenge.Reason)), nil
+	}
+
+	decision, err := confirmHandler(ctx, ToolConfirmationRequest{
+		SessionID:      sessionID,
+		TurnID:         turnID,
+		CallID:         call.CallID,
+		ToolName:       call.ToolName,
+		ArgsJSON:       argsJSON,
+		Reason:         challenge.Reason,
+		Command:        challenge.Command,
+		Tier:           challenge.Tier,
+		RequiresSecret: challenge.RequiresSecret,
+	})
+	if err != nil {
+		return failedToolResult(call.CallID, fmt.Sprintf("approval failed for %s: %v", call.ToolName, err)), nil
+	}
+	if !decision.Approved {
+		return failedToolResult(call.CallID, fmt.Sprintf("execution of %s denied by user: %s", call.ToolName, challenge.Reason)), nil
+	}
+	if challenge.RequiresSecret && decision.Secret == "" {
+		return failedToolResult(call.CallID, fmt.Sprintf("sudo password is required to execute %s", call.ToolName)), nil
+	}
+
+	approvedArgs, err := injectConfirmationID(argsJSON, challenge.ConfirmationID)
+	if err != nil {
+		return failedToolResult(call.CallID, err.Error()), nil
+	}
+
+	execCtx := ctx
+	if decision.Secret != "" {
+		execCtx = tools.WithSudoSecret(ctx, decision.Secret)
+	}
+
+	res, err := s.cfg.ToolExecutor.ExecuteWithContext(execCtx, sessionID, turnID, call.CallID, call.ToolName, approvedArgs)
+	if err != nil {
+		return res, err
+	}
+	if _, stillChallenged := parseConfirmationChallenge(res); stillChallenged {
+		return failedToolResult(call.CallID, fmt.Sprintf("confirmation token for %s expired or was rejected; please retry", call.ToolName)), nil
+	}
+	return res, nil
+}
+
+func (s *Supervisor) publishToolResult(handle *TurnHandle, sessionID, turnID string, payload protocol.ToolResultPayload) {
+	if handle != nil {
+		handle.PushToolResult(payload)
+	}
+	s.sendToolResult(sessionID, turnID, payload)
+}
+
+func buildToolResultPayload(call protocol.ToolCallPayload, res *tools.ToolResult, err error, durationMs int64) protocol.ToolResultPayload {
+	payload := protocol.ToolResultPayload{
 		CallID:     call.CallID,
 		ToolName:   call.ToolName,
-		DurationMs: duration,
+		DurationMs: durationMs,
 	}
-
 	if err != nil {
-		resultPayload.IsError = true
-		resultPayload.ExitCode = 1
-		resultPayload.Output = err.Error()
-	} else if res != nil {
-		resultPayload.ExitCode = res.ExitCode
-		resultPayload.Output = res.Stdout
-		if res.Stderr != "" && res.Stdout == "" {
-			resultPayload.Output = res.Stderr
-		}
-		resultPayload.ArtifactPath = res.ArtifactPath
-		resultPayload.IsError = res.IsError
+		payload.IsError = true
+		payload.ExitCode = 1
+		payload.Output = err.Error()
+		return payload
 	}
-
-	if handle := s.getTurn(turnID); handle != nil {
-		handle.PushToolResult(resultPayload)
+	if res == nil {
+		return payload
 	}
-
-	s.sendToolResult(sessionID, turnID, resultPayload)
+	payload.ExitCode = res.ExitCode
+	payload.Output = res.Stdout
+	if res.Stderr != "" && res.Stdout == "" {
+		payload.Output = res.Stderr
+	}
+	payload.ArtifactPath = res.ArtifactPath
+	payload.IsError = res.IsError
+	return payload
 }
 
 func (s *Supervisor) sendToolResult(sessionID, turnID string, res protocol.ToolResultPayload) {
