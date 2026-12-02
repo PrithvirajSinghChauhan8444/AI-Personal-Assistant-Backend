@@ -3,6 +3,7 @@ package gmail
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,12 +22,14 @@ type ManagerConfig struct {
 
 // WatcherManager coordinates background email watchers across all configured Google accounts.
 type WatcherManager struct {
-	mu         sync.RWMutex
-	cfg        ManagerConfig
-	classifier *EmailClassifier
-	watchers   map[string]*AccountWatcher
-	running    bool
-	sessionID  string
+	mu             sync.RWMutex
+	cfg            ManagerConfig
+	classifier     *EmailClassifier
+	watchers       map[string]*AccountWatcher
+	intercepted    []InterceptedEmail
+	maxIntercepted int
+	running        bool
+	sessionID      string
 }
 
 // NewWatcherManager initializes a WatcherManager with system dependencies.
@@ -34,10 +37,14 @@ func NewWatcherManager(cfg ManagerConfig) *WatcherManager {
 	if cfg.ConfigDir == "" {
 		cfg.ConfigDir = "config"
 	}
+	if cfg.GoogleClient == nil {
+		cfg.GoogleClient = workspace.NewGoogleClient(cfg.ConfigDir)
+	}
 	return &WatcherManager{
-		cfg:        cfg,
-		classifier: NewEmailClassifier(nil),
-		watchers:   make(map[string]*AccountWatcher),
+		cfg:            cfg,
+		classifier:     NewEmailClassifier(nil),
+		watchers:       make(map[string]*AccountWatcher),
+		maxIntercepted: 100,
 	}
 }
 
@@ -69,6 +76,7 @@ func (m *WatcherManager) Start(ctx context.Context) error {
 
 	accounts := m.discoverAccounts(ctx)
 	if len(accounts) == 0 {
+		fmt.Fprintf(os.Stderr, "ℹ️ [Gmail Watcher] No enabled accounts configured in %s; watcher idle\n", filepath.Join(m.cfg.ConfigDir, "gmail_watcher.json"))
 		return nil
 	}
 
@@ -83,10 +91,11 @@ func (m *WatcherManager) Start(ctx context.Context) error {
 
 	for _, acc := range accounts {
 		deps := Dependencies{
-			Tokens:     m.cfg.GoogleClient,
-			Fetcher:    fetcher,
-			Classifier: m.classifier,
-			Gateway:    m.cfg.Gateway,
+			Tokens:        m.cfg.GoogleClient,
+			Fetcher:       fetcher,
+			Classifier:    m.classifier,
+			Gateway:       m.cfg.Gateway,
+			OnIntercepted: m.recordIntercepted,
 		}
 		watcher := NewAccountWatcher(acc, m.cfg.WatcherCfg, deps)
 		if m.sessionID != "" {
@@ -94,6 +103,9 @@ func (m *WatcherManager) Start(ctx context.Context) error {
 		}
 		if err := watcher.Start(ctx); err == nil {
 			m.watchers[acc.Alias] = watcher
+			fmt.Fprintf(os.Stderr, "🚀 [Gmail Watcher %s] Started background watcher for %s\n", acc.Alias, acc.Email)
+		} else {
+			fmt.Fprintf(os.Stderr, "⚠️ [Gmail Watcher %s] Failed to start watcher for %s: %v\n", acc.Alias, acc.Email, err)
 		}
 	}
 
@@ -135,6 +147,24 @@ func (m *WatcherManager) Running() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.running
+}
+
+// InterceptedEmails returns a snapshot of recent emails intercepted by the daemon, newest first.
+func (m *WatcherManager) InterceptedEmails() []InterceptedEmail {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]InterceptedEmail, len(m.intercepted))
+	copy(out, m.intercepted)
+	return out
+}
+
+func (m *WatcherManager) recordIntercepted(email InterceptedEmail) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.intercepted = append([]InterceptedEmail{email}, m.intercepted...)
+	if m.maxIntercepted > 0 && len(m.intercepted) > m.maxIntercepted {
+		m.intercepted = m.intercepted[:m.maxIntercepted]
+	}
 }
 
 // discoverAccounts loads watched accounts exclusively from config/gmail_watcher.json.

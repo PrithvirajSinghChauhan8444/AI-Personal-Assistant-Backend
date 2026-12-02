@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"assistant/src/gateway"
+	"assistant/src/tools/workspace"
 )
 
 // WatcherStatus represents the current lifecycle phase of an email watcher.
@@ -44,6 +45,14 @@ type EmailSummary struct {
 	Body      string    `json:"body"`
 }
 
+// InterceptedEmail records an email detected by the background Gmail watcher daemon.
+type InterceptedEmail struct {
+	EmailSummary
+	Alias         string    `json:"alias"`
+	SelfMail      bool      `json:"self_mail"`
+	InterceptedAt time.Time `json:"intercepted_at"`
+}
+
 // TurnDispatcher submits autonomous inbound turns to Layer 1 Gateway.
 type TurnDispatcher interface {
 	SubmitTurn(ctx context.Context, req gateway.InboundTurnRequest) (<-chan gateway.OutboundEvent, gateway.InboundTurnRequest, error)
@@ -52,6 +61,11 @@ type TurnDispatcher interface {
 // TokenProvider retrieves valid OAuth access tokens for configured accounts.
 type TokenProvider interface {
 	GetAccessToken(ctx context.Context, account string) (string, error)
+}
+
+// AccountVerifier validates and refreshes an account's OAuth token using Google's auth endpoints.
+type AccountVerifier interface {
+	VerifyAccount(ctx context.Context, account string) (*workspace.VerifiedAccountInfo, error)
 }
 
 // MailFetcher retrieves unread email details from an account.

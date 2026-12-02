@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"assistant/src/gateway"
+	"assistant/src/gateway/watchers/gmail"
 )
 
 // ConversationRole identifies the author of a TUI conversation entry.
@@ -35,8 +36,15 @@ type UIState struct {
 	Height int
 
 	// View Controls
-	ShowLogsPane bool
-	Focus        FocusPane
+	ShowLogsPane  bool
+	ShowMailsPane bool
+	Focus         FocusPane
+
+	// Intercepted Mails Viewer
+	MailItems           []gmail.InterceptedEmail
+	SelectedMail        int
+	MailDetailScroll    int
+	MaxMailDetailScroll int
 
 	// Conversation Viewport
 	Messages          []ConversationMessage
@@ -147,6 +155,24 @@ func (s *UIState) ClearMessages() {
 	s.MaxResponseScroll = 0
 }
 
+// SetMailItems updates the intercepted mail snapshot and clamps the active selection (thread-safe).
+func (s *UIState) SetMailItems(items []gmail.InterceptedEmail) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.MailItems = items
+	if len(s.MailItems) == 0 {
+		s.SelectedMail = 0
+		s.MailDetailScroll = 0
+		return
+	}
+	if s.SelectedMail >= len(s.MailItems) {
+		s.SelectedMail = len(s.MailItems) - 1
+	}
+	if s.SelectedMail < 0 {
+		s.SelectedMail = 0
+	}
+}
+
 // AppendLog adds an operational telemetry log entry (thread-safe).
 func (s *UIState) AppendLog(category, message string, isError bool) {
 	s.mu.Lock()
@@ -186,6 +212,15 @@ func (s *UIState) resetInputLocked() {
 			s.History = append(s.History, text)
 		}
 	}
+	s.clearInputBufferLocked()
+}
+
+func (s *UIState) resetSecretInputLocked() {
+	clear(s.InputBuffer)
+	s.clearInputBufferLocked()
+}
+
+func (s *UIState) clearInputBufferLocked() {
 	s.InputBuffer = nil
 	s.CursorPos = 0
 	s.HistoryIndex = -1

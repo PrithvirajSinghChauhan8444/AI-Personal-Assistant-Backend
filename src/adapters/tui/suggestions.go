@@ -25,6 +25,7 @@ func NewSuggestionEngine(agentIdentifiers []string) *SuggestionEngine {
 		{Token: "/daemons", Title: "Daemons", Description: "List background supervisor daemons and status", Kind: KindSlashCommand},
 		{Token: "/exit", Title: "Exit", Description: "Safely restore terminal and exit session", Kind: KindSlashCommand},
 		{Token: "/help", Title: "Help", Description: "Show available commands, agents, and keybindings", Kind: KindSlashCommand},
+		{Token: "/mails", Title: "Intercepted Mails", Description: "View emails intercepted by the background Gmail watcher daemon", Kind: KindSlashCommand},
 		{Token: "/models", Title: "Models", Description: "List available Google GenAI models and assignments", Kind: KindSlashCommand},
 		{Token: "/persona", Title: "Persona", Description: "View or switch active persona mid-chat (current, buddy, companion)", Kind: KindSlashCommand},
 		{Token: "/personas", Title: "Personas", Description: "List available assistant personas", Kind: KindSlashCommand},
@@ -32,6 +33,7 @@ func NewSuggestionEngine(agentIdentifiers []string) *SuggestionEngine {
 		{Token: "/session", Title: "Session", Description: "Show active session ID and target agent", Kind: KindSlashCommand},
 		{Token: "/status", Title: "Status", Description: "Inspect memory, goroutines, and gateway health", Kind: KindSlashCommand},
 		{Token: "/switch", Title: "Switch Agent", Description: "Focus session on an agent (e.g. /switch browser, /switch auto)", Kind: KindSlashCommand},
+		{Token: "/voice", Title: "Voice TTS", Description: "Toggle auto-speak for final responses (/voice on|off|kokoro|piper)", Kind: KindSlashCommand},
 	}
 
 	agentItems := []SuggestionItem{

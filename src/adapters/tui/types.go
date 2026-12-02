@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"assistant/src/adapters/cli"
+	"assistant/src/gateway/watchers/gmail"
 )
 
 // SuggestionKind distinguishes command types from agent targets.
@@ -40,3 +41,8 @@ type LogEntry struct {
 
 // DaemonProvider exposes lifecycle operations and health inspection for background daemons.
 type DaemonProvider = cli.DaemonProvider
+
+// InterceptedMailProvider optionally exposes emails intercepted by the background Gmail watcher daemon.
+type InterceptedMailProvider interface {
+	InterceptedEmails() []gmail.InterceptedEmail
+}

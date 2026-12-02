@@ -35,25 +35,27 @@ func DefaultWatcherConfig() WatcherConfig {
 
 // Dependencies encapsulates external collaborators for the watcher.
 type Dependencies struct {
-	Tokens     TokenProvider
-	Fetcher    MailFetcher
-	Stream     IMAPStream
-	Classifier *EmailClassifier
-	Gateway    TurnDispatcher
+	Tokens        TokenProvider
+	Fetcher       MailFetcher
+	Stream        IMAPStream
+	Classifier    *EmailClassifier
+	Gateway       TurnDispatcher
+	OnIntercepted func(InterceptedEmail)
 }
 
 // AccountWatcher maintains a persistent IMAP IDLE connection for a single account.
 type AccountWatcher struct {
-	mu         sync.RWMutex
-	account    WatchedAccount
-	config     WatcherConfig
-	deps       Dependencies
-	status     WatcherStatus
-	cancel     context.CancelFunc
-	wg         sync.WaitGroup
-	seenIDs    map[string]time.Time
-	seenOrder  []string
-	sessionID  string
+	mu              sync.RWMutex
+	account         WatchedAccount
+	config          WatcherConfig
+	deps            Dependencies
+	status          WatcherStatus
+	cancel          context.CancelFunc
+	wg              sync.WaitGroup
+	seenIDs         map[string]time.Time
+	seenOrder       []string
+	sessionID       string
+	resolvedAccount string
 }
 
 // NewAccountWatcher initializes a watcher instance for a specific Google account.
@@ -147,7 +149,7 @@ func (w *AccountWatcher) runSupervisor(ctx context.Context) {
 				w.setStatus(StatusError)
 				errStr := err.Error()
 				if strings.Contains(errStr, "invalid_grant") || strings.Contains(errStr, "expired or revoked") {
-					fmt.Fprintf(os.Stderr, "⚠️ [Gmail Watcher %s] OAuth token is expired or revoked. Disabling watcher for %s until re-authenticated via scripts/auth_google.py --account %s\n", w.account.Alias, w.account.Alias, w.account.Alias)
+					fmt.Fprintf(os.Stderr, "⚠️ [Gmail Watcher %s] OAuth token is expired or revoked. Disabling watcher for %s until re-authenticated via scripts/auth_google.py --account %s\n", w.account.Alias, w.authAccount(), w.authAccount())
 					return // Permanent auth failure: terminate goroutine rather than spamming
 				}
 				fmt.Fprintf(os.Stderr, "⚠️ [Gmail Watcher %s] Session error: %v (retrying in %v)\n", w.account.Alias, err, backoff)
@@ -165,10 +167,11 @@ func (w *AccountWatcher) runSupervisor(ctx context.Context) {
 }
 
 func (w *AccountWatcher) runWatchSession(ctx context.Context) error {
-	token, err := w.deps.Tokens.GetAccessToken(ctx, w.account.Alias)
+	account, token, err := w.resolveAccessToken(ctx)
 	if err != nil {
-		return fmt.Errorf("token error for %s: %w", w.account.Alias, err)
+		return fmt.Errorf("token error for %s: %w", w.authAccount(), err)
 	}
+	w.setResolvedAccount(account)
 
 	if w.deps.Stream == nil {
 		w.deps.Stream = NewTLSIMAPStream()
@@ -176,10 +179,12 @@ func (w *AccountWatcher) runWatchSession(ctx context.Context) error {
 
 	if err := w.establishIMAP(ctx, token); err != nil {
 		// Fallback to REST polling if IMAP protocol is unavailable
+		fmt.Fprintf(os.Stderr, "ℹ️ [Gmail Watcher %s] IMAP unavailable (%v); falling back to REST polling every %v for %s\n", w.account.Alias, err, w.config.PollInterval, account)
 		return w.pollFallback(ctx)
 	}
 
 	w.setStatus(StatusRunning)
+	fmt.Fprintf(os.Stderr, "✅ [Gmail Watcher %s] Connected to %s (IMAP IDLE active for %s)\n", w.account.Alias, w.config.IMAPHost, account)
 	return w.idleEventLoop(ctx)
 }
 
@@ -233,16 +238,31 @@ func (w *AccountWatcher) handleMailboxUpdate(ctx context.Context) {
 		return
 	}
 
-	emails, err := w.deps.Fetcher.FetchUnread(ctx, w.account.Alias, 5)
+	emails, err := w.deps.Fetcher.FetchUnread(ctx, w.getResolvedAccount(), 5)
 	if err != nil || len(emails) == 0 {
 		return
 	}
 
 	for _, msg := range emails {
 		if w.markSeen(msg.ID) {
+			fmt.Fprintf(os.Stderr, "📬 [Gmail Watcher %s] Intercepted email from %s: %s\n", w.account.Alias, msg.From, msg.Subject)
+			w.recordIntercepted(msg)
 			w.dispatchEmailTurn(ctx, msg)
 		}
 	}
+}
+
+func (w *AccountWatcher) recordIntercepted(msg EmailSummary) {
+	if w.deps.OnIntercepted == nil {
+		return
+	}
+	isSelf := w.deps.Classifier != nil && w.deps.Classifier.IsSelfMail(msg.From)
+	w.deps.OnIntercepted(InterceptedEmail{
+		EmailSummary:  msg,
+		Alias:         w.account.Alias,
+		SelfMail:      isSelf,
+		InterceptedAt: time.Now().UTC(),
+	})
 }
 
 func (w *AccountWatcher) pollFallback(ctx context.Context) error {
@@ -312,6 +332,76 @@ func (w *AccountWatcher) setStatus(status WatcherStatus) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.status = status
+}
+
+func (w *AccountWatcher) authAccount() string {
+	if email := strings.TrimSpace(w.account.Email); email != "" {
+		return email
+	}
+	return strings.TrimSpace(w.account.Alias)
+}
+
+func (w *AccountWatcher) accountCandidates() []string {
+	var candidates []string
+	if email := strings.TrimSpace(w.account.Email); email != "" {
+		candidates = append(candidates, email)
+	}
+	if alias := strings.TrimSpace(w.account.Alias); alias != "" && !strings.EqualFold(alias, strings.TrimSpace(w.account.Email)) {
+		candidates = append(candidates, alias)
+	}
+	return candidates
+}
+
+func (w *AccountWatcher) setResolvedAccount(account string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.resolvedAccount = account
+}
+
+func (w *AccountWatcher) getResolvedAccount() string {
+	w.mu.RLock()
+	resolved := w.resolvedAccount
+	w.mu.RUnlock()
+	if resolved != "" {
+		return resolved
+	}
+	return w.authAccount()
+}
+
+// resolveAccessToken mirrors the productivity agent's GoogleClient auth flow:
+// it prefers the full email address (falling back to alias) and runs VerifyAccount
+// when supported by the TokenProvider before fetching the access token.
+func (w *AccountWatcher) resolveAccessToken(ctx context.Context) (string, string, error) {
+	if w.deps.Tokens == nil {
+		return "", "", fmt.Errorf("token provider is not configured")
+	}
+
+	verifier, canVerify := w.deps.Tokens.(AccountVerifier)
+	var firstErr error
+
+	for _, candidate := range w.accountCandidates() {
+		if canVerify {
+			if _, err := verifier.VerifyAccount(ctx, candidate); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+		}
+
+		token, err := w.deps.Tokens.GetAccessToken(ctx, candidate)
+		if err == nil {
+			return candidate, token, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+
+	if firstErr == nil {
+		firstErr = fmt.Errorf("no account identifier configured")
+	}
+	return "", "", firstErr
 }
 
 func minDuration(a, b time.Duration) time.Duration {

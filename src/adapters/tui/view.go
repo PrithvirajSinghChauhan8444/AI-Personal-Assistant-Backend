@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"assistant/src/adapters/markdown"
+	"assistant/src/gateway/watchers/gmail"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
@@ -169,7 +170,9 @@ func renderHeader(s *UIState) string {
 	}
 
 	logsTag := styleMuted.Render("Logs:Off")
-	if s.ShowLogsPane && s.Width >= 100 {
+	if s.ShowMailsPane {
+		logsTag = styleAccent.Render(fmt.Sprintf("Mails:%d", len(s.MailItems)))
+	} else if s.ShowLogsPane && s.Width >= 100 {
 		logsTag = styleDimText.Render("Logs:On")
 	}
 
@@ -209,17 +212,34 @@ func renderFooter(s *UIState) string {
 		desc string
 	}
 	var items []hint
-	if s.PendingHITL != nil {
+	switch {
+	case s.PendingHITL != nil && s.PendingHITL.RequiresSecret:
+		items = []hint{
+			{"Enter", "submit"},
+			{"Esc", "deny"},
+			{"Ctrl+L", "logs"},
+			{"Ctrl+C", "cancel"},
+		}
+	case s.PendingHITL != nil:
 		items = []hint{
 			{"y", "approve"},
 			{"n", "deny"},
 			{"Ctrl+L", "logs"},
 			{"Ctrl+C", "cancel"},
 		}
-	} else {
+	case s.ShowMailsPane:
+		items = []hint{
+			{"↑/↓", "select"},
+			{"PgUp/Dn", "scroll"},
+			{"/mails", "refresh"},
+			{"Ctrl+E/Esc", "close"},
+			{"Ctrl+C", "cancel/quit"},
+		}
+	default:
 		items = []hint{
 			{"Tab", "complete"},
 			{"Enter", "send"},
+			{"Ctrl+E", "mails"},
 			{"Ctrl+L", "logs"},
 			{"Ctrl+T", "focus"},
 			{"PgUp/Dn", "scroll"},
@@ -240,6 +260,10 @@ func renderFooter(s *UIState) string {
 }
 
 func renderMainPanes(s *UIState, height int) string {
+	if s.ShowMailsPane {
+		return renderMailPanes(s, height)
+	}
+
 	innerHeight := height - 2
 	if innerHeight < 1 {
 		innerHeight = 1
@@ -283,6 +307,10 @@ func renderMainPanes(s *UIState, height int) string {
 
 	leftRows := strings.Split(left, "\n")
 	rightRows := strings.Split(right, "\n")
+	return joinHorizontalPanes(leftRows, rightRows, height)
+}
+
+func joinHorizontalPanes(leftRows, rightRows []string, height int) string {
 	var joined strings.Builder
 	for i := 0; i < height; i++ {
 		var l, r string
@@ -300,6 +328,193 @@ func renderMainPanes(s *UIState, height int) string {
 		}
 	}
 	return joined.String()
+}
+
+func renderMailPanes(s *UIState, height int) string {
+	innerHeight := height - 2
+	if innerHeight < 1 {
+		innerHeight = 1
+	}
+
+	title := fmt.Sprintf("Intercepted Mails (%d)", len(s.MailItems))
+
+	if s.Width < 100 {
+		textWidth := s.Width - 4
+		lines := prepareMailListLines(s.MailItems, s.SelectedMail, textWidth, innerHeight)
+		if len(s.MailItems) > 0 && s.SelectedMail >= 0 && s.SelectedMail < len(s.MailItems) {
+			lines = append(lines, styleHairline.Render(strings.Repeat("─", minInt(textWidth, 32))))
+			lines = append(lines, prepareMailDetailLines(s.MailItems[s.SelectedMail], textWidth)...)
+		}
+		sliced, maxScroll := sliceLinesClamped(lines, innerHeight, &s.MailDetailScroll)
+		s.MaxMailDetailScroll = maxScroll
+		return buildBorderedPane(title, scrollBadge(s.MailDetailScroll), sliced, s.Width, height, colorAccent)
+	}
+
+	listBoxWidth := (s.Width * 42) / 100
+	detailBoxWidth := s.Width - listBoxWidth - 1
+	listTextWidth := listBoxWidth - 4
+	detailTextWidth := detailBoxWidth - 4
+
+	listLines := prepareMailListLines(s.MailItems, s.SelectedMail, listTextWidth, innerHeight)
+	var detailLines []string
+	if len(s.MailItems) > 0 && s.SelectedMail >= 0 && s.SelectedMail < len(s.MailItems) {
+		detailLines = prepareMailDetailLines(s.MailItems[s.SelectedMail], detailTextWidth)
+	} else {
+		detailLines = []string{
+			styleMuted.Render("Select an intercepted email to inspect its headers and content."),
+		}
+	}
+
+	detailSliced, maxDetailScroll := sliceLinesClamped(detailLines, innerHeight, &s.MailDetailScroll)
+	s.MaxMailDetailScroll = maxDetailScroll
+
+	left := buildBorderedPane(title, "", listLines, listBoxWidth, height, colorAccent)
+	right := buildBorderedPane("Mail Details", scrollBadge(s.MailDetailScroll), detailSliced, detailBoxWidth, height, colorIndigo)
+	return joinHorizontalPanes(strings.Split(left, "\n"), strings.Split(right, "\n"), height)
+}
+
+func prepareMailListLines(items []gmail.InterceptedEmail, selected, width, innerHeight int) []string {
+	if width < 10 {
+		width = 10
+	}
+	if len(items) == 0 {
+		return []string{
+			styleDimText.Render("No emails intercepted yet by the Gmail watcher daemon."),
+			"",
+			styleMuted.Render("Tip: Ensure gmail_watcher.json is enabled and authenticated."),
+			styleMuted.Render("Press Esc or Ctrl+E to return to conversation."),
+		}
+	}
+
+	// Keep the selected item visible within the viewport window.
+	start := 0
+	if selected >= innerHeight {
+		start = selected - innerHeight + 1
+	}
+	if start < 0 {
+		start = 0
+	}
+
+	lines := make([]string, 0, len(items)-start)
+	for i := start; i < len(items); i++ {
+		item := items[i]
+		ts := item.InterceptedAt
+		if ts.IsZero() {
+			ts = item.Date
+		}
+		timeStr := ts.Local().Format("15:04")
+
+		badge := "[EXT]"
+		if item.SelfMail {
+			badge = "[SELF]"
+		}
+
+		subj := strings.TrimSpace(item.Subject)
+		if subj == "" {
+			subj = "(No Subject)"
+		}
+		from := strings.TrimSpace(item.From)
+		if from == "" {
+			from = "unknown"
+		}
+
+		prefix := "  "
+		if i == selected {
+			prefix = "▶ "
+		}
+
+		row := fmt.Sprintf("%s%s %s %s — %s", prefix, timeStr, badge, from, subj)
+		if ansi.StringWidth(row) > width {
+			row = ansi.Truncate(row, width, "…")
+		}
+		if i == selected {
+			lines = append(lines, styleSuggestSel.Width(width).Render(row))
+		} else if item.SelfMail {
+			lines = append(lines, styleEmerald.Render(row))
+		} else {
+			lines = append(lines, styleText.Render(row))
+		}
+	}
+	return lines
+}
+
+func prepareMailDetailLines(item gmail.InterceptedEmail, width int) []string {
+	if width < 10 {
+		width = 10
+	}
+
+	var lines []string
+	addField := func(label, value string, valStyle lipgloss.Style) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		prefix := label + ": "
+		avail := width - ansi.StringWidth(prefix)
+		if avail < 8 {
+			avail = 8
+		}
+		wrapped := wrapRunes([]rune(value), avail)
+		for idx, wline := range wrapped {
+			if idx == 0 {
+				lines = append(lines, styleMuted.Render(prefix)+valStyle.Render(wline))
+			} else {
+				lines = append(lines, strings.Repeat(" ", ansi.StringWidth(prefix))+valStyle.Render(wline))
+			}
+		}
+	}
+
+	kindLabel := "External (Triage)"
+	kindStyle := styleAccent
+	if item.SelfMail {
+		kindLabel = "Self-Mail (Autonomous)"
+		kindStyle = styleEmerald
+	}
+
+	acct := strings.TrimSpace(item.Account)
+	if item.Alias != "" && !strings.EqualFold(item.Alias, acct) {
+		if acct != "" {
+			acct = fmt.Sprintf("%s (%s)", acct, item.Alias)
+		} else {
+			acct = item.Alias
+		}
+	}
+
+	addField("Account", acct, styleBrand)
+	addField("Type", kindLabel, kindStyle)
+	addField("From", item.From, styleText)
+	addField("To", item.To, styleDimText)
+	addField("Subject", item.Subject, styleText)
+	if !item.Date.IsZero() {
+		addField("Sent", item.Date.Local().Format("2006-01-02 15:04:05"), styleDimText)
+	}
+	if !item.InterceptedAt.IsZero() {
+		addField("Intercepted", item.InterceptedAt.Local().Format("2006-01-02 15:04:05"), styleDimText)
+	}
+	addField("Message-ID", item.ID, styleMuted)
+	addField("Thread-ID", item.ThreadID, styleMuted)
+
+	lines = append(lines, styleHairline.Render(strings.Repeat("─", minInt(width, 48))))
+
+	body := strings.TrimSpace(item.Body)
+	if body == "" {
+		body = strings.TrimSpace(item.Snippet)
+	}
+	if body == "" {
+		lines = append(lines, styleMuted.Render("(No body or snippet available)"))
+		return lines
+	}
+
+	for _, rawPara := range strings.Split(body, "\n") {
+		if strings.TrimSpace(rawPara) == "" {
+			lines = append(lines, "")
+			continue
+		}
+		for _, wline := range wrapRunes([]rune(rawPara), width) {
+			lines = append(lines, styleText.Render(wline))
+		}
+	}
+	return lines
 }
 
 func scrollBadge(scroll int) string {
@@ -586,7 +801,11 @@ func renderHITLCard(s *UIState) string {
 		argsOneLine := strings.ReplaceAll(p.ArgumentsJSON, "\n", " ")
 		rows = append(rows, styleMuted.Render("Args: "+ansi.Truncate(argsOneLine, innerW-6, "…")))
 	}
-	rows = append(rows, styleEmerald.Render("[y] Approve & Run")+"   "+styleRose.Render("[n] Deny"))
+	if p.RequiresSecret {
+		rows = append(rows, styleEmerald.Render("🔒 Enter sudo password below (masked)   [Enter] Approve & Run")+"   "+styleRose.Render("[Esc] Deny"))
+	} else {
+		rows = append(rows, styleEmerald.Render("[y] Approve & Run")+"   "+styleRose.Render("[n] Deny"))
+	}
 
 	return buildBorderedPane("⚠ Approval Required", "", rows, s.Width, len(rows)+2, colorBrand)
 }
@@ -656,11 +875,20 @@ func renderInputBox(s *UIState) (boxStr string, height int, relRow int, relCol i
 		textCols = 10
 	}
 
-	allLines := wrapRunes(s.InputBuffer, textCols)
+	displayRunes := s.InputBuffer
+	isSecretInput := s.PendingHITL != nil && s.PendingHITL.RequiresSecret
+	if isSecretInput && len(s.InputBuffer) > 0 {
+		displayRunes = make([]rune, len(s.InputBuffer))
+		for i := range displayRunes {
+			displayRunes[i] = '•'
+		}
+	}
+
+	allLines := wrapRunes(displayRunes, textCols)
 	if len(allLines) == 0 {
 		allLines = []string{""}
 	}
-	cursorLine, cursorCol := computeCursorOffset(s.InputBuffer, s.CursorPos, textCols)
+	cursorLine, cursorCol := computeCursorOffset(displayRunes, s.CursorPos, textCols)
 
 	// Cap visible composer lines to 5 so main pane remains spacious.
 	const maxVisible = 5
@@ -687,9 +915,12 @@ func renderInputBox(s *UIState) (boxStr string, height int, relRow int, relCol i
 	}
 
 	title := "Prompt"
-	if s.PendingHITL != nil {
+	switch {
+	case s.PendingHITL != nil && s.PendingHITL.RequiresSecret:
+		title = "Sudo Password [Enter submit · Esc deny]"
+	case s.PendingHITL != nil:
 		title = "Approval Pending [y/n]"
-	} else if s.ActiveAgent != "" && s.ActiveAgent != "manager" && s.ActiveAgent != "auto" {
+	case s.ActiveAgent != "" && s.ActiveAgent != "manager" && s.ActiveAgent != "auto":
 		title = "Prompt (@" + s.ActiveAgent + ")"
 	}
 
