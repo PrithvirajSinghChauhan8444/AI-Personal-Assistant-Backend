@@ -263,6 +263,25 @@ SYSTEM_TOOLS: List[ToolDefinition] = _SYSTEM_READONLY_MEMORY_TOOLS + [
         },
     ),
     ToolDefinition(
+        name="audio_speak",
+        category="system",
+        description="Synthesizes text to speech locally using Kokoro ONNX or Piper TTS according to config/speech.json, optionally playing aloud or saving a WAV file.",
+        risk="LOW",
+        prompt_usage_tip="Use audio_speak when asked to read text aloud or generate a local TTS WAV file.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Text content to synthesize into speech"},
+                "engine": {"type": "string", "enum": ["kokoro", "piper"], "description": "Optional TTS engine override (defaults to config/speech.json)"},
+                "voice": {"type": "string", "description": "Optional voice ID (e.g. am_michael) or Piper .onnx filename"},
+                "speed": {"type": "number", "description": "Optional speech speed multiplier between 0.5 and 2.0"},
+                "output_path": {"type": "string", "description": "Optional destination WAV file path"},
+                "play": {"type": "boolean", "description": "Whether to play audio aloud on speakers (default: true when output_path is omitted)"},
+            },
+            "required": ["text"],
+        },
+    ),
+    ToolDefinition(
         name="sys_exec_python",
         category="system",
         description="Executes an ephemeral Python script safely in a subprocess and returns stdout/stderr.",

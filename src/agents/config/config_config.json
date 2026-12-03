@@ -88,6 +88,20 @@
       "risk": "MEDIUM",
       "execution_domain": "go_native",
       "required_capability": "config"
+    },
+    {
+      "name": "config_get_speech",
+      "description": "Reads the assistant's neural TTS configuration from config/speech.json.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "config"
+    },
+    {
+      "name": "config_set_speech",
+      "description": "Safely updates neural TTS settings in config/speech.json (applies immediately).",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "config"
     }
   ]
 }
