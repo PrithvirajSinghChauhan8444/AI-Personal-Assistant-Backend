@@ -18,6 +18,8 @@
   "fs_delete": true,
   "fs_list": true,
   "fs_ripgrep": true,
+  "doc_parse": true,
+  "audio_speak": true,
   "git_status": true,
   "git_diff": true,
   "git_commit": true,

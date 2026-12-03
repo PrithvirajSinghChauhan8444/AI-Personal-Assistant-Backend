@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"assistant/src/models/genai"
+	"assistant/src/tools"
+	"assistant/src/tools/fs"
 )
 
 var (
@@ -31,6 +33,8 @@ type Gateway struct {
 	activeAgents  map[string]string // sessionID -> activeAgent
 	switchHooks   map[string]SessionSwitchHook
 	modelService  *genai.ModelService
+	speechMu      sync.Mutex
+	speechTool    tools.Tool
 }
 
 // NewGateway creates a verified Gateway backed by a downstream TurnHandler and an ObserverHub.
@@ -44,6 +48,7 @@ func NewGateway(handler TurnHandler) (*Gateway, error) {
 		activeAgents: make(map[string]string),
 		switchHooks:  make(map[string]SessionSwitchHook),
 		modelService: genai.NewModelService(""),
+		speechTool:   fs.NewAudioSpeakTool(),
 	}
 	gw.queue = NewPriorityTurnQueue(gw.runTurnPipeline)
 	gw.queue.Start(context.Background())

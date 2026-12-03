@@ -1,6 +1,6 @@
 {
   "engine": "kokoro",
-  "speed": 1.0,
+  "speed": 1,
   "voice_kokoro": "am_michael",
   "voice_piper": "en_US-lessac-medium.onnx",
   "voice_piper_hi": "hi_IN-pratham-medium.onnx",

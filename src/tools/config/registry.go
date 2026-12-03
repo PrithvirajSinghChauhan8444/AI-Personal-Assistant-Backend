@@ -15,5 +15,7 @@ func GetAllConfigTools(deps Dependencies) []tools.Tool {
 		NewConfigSetSystemTool(deps),
 		NewConfigListPersonasTool(deps),
 		NewConfigSetPersonaTool(deps),
+		NewConfigGetSpeechTool(deps),
+		NewConfigSetSpeechTool(deps),
 	}
 }
