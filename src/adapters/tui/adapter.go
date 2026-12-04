@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"assistant/src/gateway"
+	"assistant/src/gateway/watchers/gmail"
 	"github.com/google/uuid"
 	"golang.org/x/term"
 )
@@ -38,6 +39,7 @@ type TUIAdapter struct {
 	renderMu     sync.Mutex
 	redrawCh     chan struct{}
 	inPaste      bool
+	voiceEnabled bool
 }
 
 // NewTUIAdapter instantiates the standalone TUI adapter.
@@ -94,6 +96,20 @@ func (a *TUIAdapter) SetDaemonProvider(dp DaemonProvider) {
 	a.daemonProvider = dp
 }
 
+// SetVoiceEnabled enables or disables automatic local TTS playback of final turn responses.
+func (a *TUIAdapter) SetVoiceEnabled(enabled bool) {
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	a.voiceEnabled = enabled
+}
+
+// IsVoiceEnabled reports whether automatic TTS playback is active.
+func (a *TUIAdapter) IsVoiceEnabled() bool {
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	return a.voiceEnabled
+}
+
 // StartInteractive launches raw terminal mode and runs the full reactive event loop.
 func (a *TUIAdapter) StartInteractive(ctx context.Context) error {
 	file, ok := a.in.(*os.File)
@@ -122,15 +138,25 @@ func (a *TUIAdapter) StartInteractive(ctx context.Context) error {
 	restoreStderr := a.captureStderr()
 	defer restoreStderr()
 
+	if a.daemonProvider != nil {
+		for _, d := range a.daemonProvider.ListDaemons() {
+			if d.Name == "gmail-watcher" {
+				isErr := d.State == "STOPPED" || d.State == "DISABLED"
+				a.state.AppendLog("WATCHER", fmt.Sprintf("%s [%s] — %s", d.Name, d.State, d.Detail), isErr)
+			}
+		}
+	}
+
 	sigWin := make(chan os.Signal, 2)
 	signal.Notify(sigWin, syscall.SIGWINCH)
 	defer signal.Stop(sigWin)
 
 	if a.gw != nil {
 		a.gw.RegisterAutonomousConsumer(a.sessionID, func(req gateway.InboundTurnRequest, eventCh <-chan gateway.OutboundEvent) {
+			a.refreshInterceptedMails()
 			a.state.AppendLog("WATCHER", "Autonomous inbound turn triggered", false)
 			a.triggerRedraw()
-			a.consumeTurnStream(ctx, eventCh)
+			a.consumeTurnStream(ctx, eventCh, req.Prompt)
 		})
 		defer a.gw.UnregisterAutonomousConsumer(a.sessionID)
 	}
@@ -363,7 +389,7 @@ func (a *TUIAdapter) processInputBuffer(ctx context.Context, buf []byte) ([]byte
 		if b == 27 {
 			if i+1 >= len(buf) {
 				// Lone ESC at end of buffer: treat as Esc key
-				a.handleEscapeKey()
+				a.handleEscapeKey(ctx)
 				i++
 				continue
 			}
@@ -435,6 +461,10 @@ func (a *TUIAdapter) processInputBuffer(ctx context.Context, buf []byte) ([]byte
 			if empty {
 				return nil, true
 			}
+			i++
+			continue
+		case 5: // Ctrl+E - Toggle Intercepted Mails viewer
+			a.toggleMailsPane()
 			i++
 			continue
 		case 12: // Ctrl+L - Toggle Logs pane
@@ -526,6 +556,9 @@ func (a *TUIAdapter) handleCtrlC() bool {
 		cancel()
 		a.state.mu.Lock()
 		a.state.IsGenerating = false
+		if a.state.PendingHITL != nil && a.state.PendingHITL.RequiresSecret {
+			a.state.resetSecretInputLocked()
+		}
 		a.state.PendingHITL = nil
 		a.state.StatusMessage = ""
 		a.state.mu.Unlock()
@@ -536,6 +569,7 @@ func (a *TUIAdapter) handleCtrlC() bool {
 	a.state.mu.Lock()
 	hasInput := len(a.state.InputBuffer) > 0
 	if hasInput {
+		clear(a.state.InputBuffer)
 		a.state.InputBuffer = nil
 		a.state.CursorPos = 0
 		a.state.IsSuggestVisible = false
@@ -548,10 +582,25 @@ func (a *TUIAdapter) handleCtrlC() bool {
 	return true
 }
 
-func (a *TUIAdapter) handleEscapeKey() {
+func (a *TUIAdapter) handleEscapeKey(ctx context.Context) {
 	a.state.mu.Lock()
-	a.state.IsSuggestVisible = false
-	a.state.SuggestNavigated = false
+	pending := a.state.PendingHITL
+	if pending != nil && pending.RequiresSecret {
+		a.state.PendingHITL = nil
+		a.state.resetSecretInputLocked()
+		a.state.mu.Unlock()
+		a.submitHITLResponse(ctx, pending, false, "")
+		return
+	}
+	if a.state.IsSuggestVisible {
+		a.state.IsSuggestVisible = false
+		a.state.SuggestNavigated = false
+		a.state.mu.Unlock()
+		return
+	}
+	if a.state.ShowMailsPane {
+		a.state.ShowMailsPane = false
+	}
 	a.state.mu.Unlock()
 }
 
@@ -569,6 +618,9 @@ func (a *TUIAdapter) handleCSISequence(seq string) {
 			}
 			a.state.SuggestNavigated = true
 			a.state.mu.Unlock()
+		} else if a.state.ShowMailsPane {
+			a.state.mu.Unlock()
+			a.moveMailSelection(-1)
 		} else {
 			a.state.mu.Unlock()
 			a.navigateHistory(-1)
@@ -581,6 +633,9 @@ func (a *TUIAdapter) handleCSISequence(seq string) {
 			}
 			a.state.SuggestNavigated = true
 			a.state.mu.Unlock()
+		} else if a.state.ShowMailsPane {
+			a.state.mu.Unlock()
+			a.moveMailSelection(1)
 		} else {
 			a.state.mu.Unlock()
 			a.navigateHistory(1)
@@ -659,6 +714,16 @@ func (a *TUIAdapter) handleSS3Sequence(seq string) {
 func (a *TUIAdapter) scrollFocusedPane(delta int) {
 	a.state.mu.Lock()
 	defer a.state.mu.Unlock()
+	if a.state.ShowMailsPane {
+		a.state.MailDetailScroll += delta
+		if a.state.MailDetailScroll < 0 {
+			a.state.MailDetailScroll = 0
+		}
+		if a.state.MaxMailDetailScroll > 0 && a.state.MailDetailScroll > a.state.MaxMailDetailScroll {
+			a.state.MailDetailScroll = a.state.MaxMailDetailScroll
+		}
+		return
+	}
 	if a.state.Focus == FocusLogs && a.state.ShowLogsPane && a.state.Width >= 100 {
 		a.state.LogsScroll += delta
 		if a.state.LogsScroll < 0 {
@@ -694,7 +759,7 @@ func (a *TUIAdapter) tryHandleHITLHotkey(ctx context.Context, r rune) bool {
 	a.state.mu.Lock()
 	pending := a.state.PendingHITL
 	emptyInput := len(a.state.InputBuffer) == 0
-	if pending == nil || !emptyInput {
+	if pending == nil || pending.RequiresSecret || !emptyInput {
 		a.state.mu.Unlock()
 		return false
 	}
@@ -715,11 +780,11 @@ func (a *TUIAdapter) tryHandleHITLHotkey(ctx context.Context, r rune) bool {
 	a.state.PendingHITL = nil
 	a.state.mu.Unlock()
 
-	a.submitHITLResponse(ctx, pending, approved)
+	a.submitHITLResponse(ctx, pending, approved, "")
 	return true
 }
 
-func (a *TUIAdapter) submitHITLResponse(ctx context.Context, pending *gateway.HITLApprovalPrompt, approved bool) {
+func (a *TUIAdapter) submitHITLResponse(ctx context.Context, pending *gateway.HITLApprovalPrompt, approved bool, secret string) {
 	if pending == nil || a.gw == nil {
 		return
 	}
@@ -734,6 +799,7 @@ func (a *TUIAdapter) submitHITLResponse(ctx context.Context, pending *gateway.HI
 			RequestID:   pending.RequestID,
 			SessionID:   a.sessionID,
 			Approved:    approved,
+			Secret:      secret,
 			RespondedAt: time.Now().UTC(),
 		})
 		if err != nil {
@@ -746,10 +812,22 @@ func (a *TUIAdapter) submitHITLResponse(ctx context.Context, pending *gateway.HI
 func (a *TUIAdapter) handleEnter(ctx context.Context) (shouldExit bool) {
 	a.state.mu.Lock()
 	pending := a.state.PendingHITL
+	if pending != nil && pending.RequiresSecret {
+		secret := string(a.state.InputBuffer)
+		if secret == "" {
+			a.state.mu.Unlock()
+			return false
+		}
+		a.state.resetSecretInputLocked()
+		a.state.PendingHITL = nil
+		a.state.mu.Unlock()
+		a.submitHITLResponse(ctx, pending, true, secret)
+		return false
+	}
 	if pending != nil && len(a.state.InputBuffer) == 0 {
 		a.state.PendingHITL = nil
 		a.state.mu.Unlock()
-		a.submitHITLResponse(ctx, pending, true)
+		a.submitHITLResponse(ctx, pending, true, "")
 		return false
 	}
 
@@ -777,14 +855,14 @@ func (a *TUIAdapter) handleEnter(ctx context.Context) (shouldExit bool) {
 			a.state.mu.Lock()
 			a.state.PendingHITL = nil
 			a.state.mu.Unlock()
-			a.submitHITLResponse(ctx, pending, true)
+			a.submitHITLResponse(ctx, pending, true, "")
 			return false
 		}
 		if lower == "n" || lower == "no" {
 			a.state.mu.Lock()
 			a.state.PendingHITL = nil
 			a.state.mu.Unlock()
-			a.submitHITLResponse(ctx, pending, false)
+			a.submitHITLResponse(ctx, pending, false, "")
 			return false
 		}
 	}
@@ -846,6 +924,17 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 			a.state.AppendMessage(RoleSystem, "No daemon provider attached.")
 		}
 
+	case lower == "/mails" || lower == "/mail" || lower == "/inbox" || lower == "/daemon mails":
+		a.openMailsPane()
+
+	case lower == "/mails close" || lower == "/mail close":
+		a.state.mu.Lock()
+		a.state.ShowMailsPane = false
+		a.state.mu.Unlock()
+
+	case lower == "/mails list" || lower == "/mail list":
+		a.handleMailsListCommand()
+
 	case strings.HasPrefix(lower, "/daemon restart "):
 		a.handleDaemonAction(ctx, "restart", strings.TrimSpace(trimmed[len("/daemon restart "):]))
 	case strings.HasPrefix(lower, "/daemon stop "):
@@ -893,6 +982,13 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 		}
 		a.handlePersonasCommand(target)
 
+	case lower == "/voice" || strings.HasPrefix(lower, "/voice "):
+		arg := ""
+		if strings.HasPrefix(lower, "/voice ") {
+			arg = strings.TrimSpace(trimmed[len("/voice "):])
+		}
+		a.handleVoiceCommand(arg)
+
 	case lower == "/curiosity" || strings.HasPrefix(lower, "/curiosity ") || lower == "/audit" || strings.HasPrefix(lower, "/audit "):
 		scope := ""
 		if strings.HasPrefix(lower, "/curiosity") {
@@ -926,13 +1022,16 @@ func (a *TUIAdapter) executeSlashCommand(ctx context.Context, cmd string) bool {
 			"- `/agent model <id> <model>` — Assign model for an agent",
 			"- `/models` — Fetch available Google GenAI models",
 			"- `/persona [name]` · `/personas` — View or switch active persona (`current`, `buddy`, `companion`)",
+			"- `/voice [on|off|toggle|kokoro|piper]` — Toggle auto-speak for final responses",
 			"- `/daemons` · `/daemon start|stop|restart <name>` — Manage daemons",
+			"- `/mails` (or `Ctrl+E`) — View emails intercepted by the Gmail watcher daemon",
 			"- `/curiosity [scope]` (or `/audit [scope]`) — Run system audit & calibration",
 			"- `/clear` — Clear conversation pane",
 			"- `/exit` · `/quit` — Quit TUI",
 			"",
 			"### Keybindings",
 			"- `Tab` — Autocomplete command or `@agent`",
+			"- `Ctrl+E` — Toggle Intercepted Mails viewer",
 			"- `Ctrl+L` — Toggle Telemetry & Logs pane",
 			"- `Ctrl+T` or `Shift+Tab` — Switch scroll focus (Conversation / Logs)",
 			"- `PgUp` / `PgDn` — Scroll focused pane (`Shift+PgUp/Dn` scrolls Logs)",
@@ -980,6 +1079,137 @@ func (a *TUIAdapter) handlePersonasCommand(target string) {
 	}
 	b.WriteString("\nSwitch anytime: `/persona <name>`")
 	a.state.AppendMessage(RoleSystem, b.String())
+}
+
+func (a *TUIAdapter) handleVoiceCommand(arg string) {
+	action, engine, err := gateway.ParseVoiceCommand(arg)
+	if err != nil {
+		a.state.AppendMessage(RoleError, err.Error())
+		return
+	}
+
+	a.turnMu.Lock()
+	switch action {
+	case "on":
+		a.voiceEnabled = true
+	case "off":
+		a.voiceEnabled = false
+	case "toggle":
+		a.voiceEnabled = !a.voiceEnabled
+	case "engine":
+		if a.gw == nil {
+			a.turnMu.Unlock()
+			a.state.AppendMessage(RoleError, "Gateway not attached.")
+			return
+		}
+		if _, updErr := a.gw.UpdateSpeechConfig(gateway.SpeechConfigUpdate{Engine: &engine}); updErr != nil {
+			a.turnMu.Unlock()
+			a.state.AppendMessage(RoleError, fmt.Sprintf("Failed to update speech engine: %v", updErr))
+			return
+		}
+		a.voiceEnabled = true
+	}
+	enabled := a.voiceEnabled
+	a.turnMu.Unlock()
+
+	status := "OFF"
+	if enabled {
+		status = "ON"
+	}
+	cfgInfo := ""
+	if a.gw != nil {
+		if cfg, cfgErr := a.gw.GetSpeechConfig(); cfgErr == nil {
+			voice := cfg.VoiceKokoro
+			if cfg.Engine == "piper" {
+				voice = cfg.VoicePiper
+			}
+			cfgInfo = fmt.Sprintf(" (`%s` · `%s` · %.1fx)", cfg.Engine, voice, cfg.Speed)
+		}
+	}
+	a.state.AppendMessage(RoleSystem, fmt.Sprintf("Auto-speak final responses: **%s**%s", status, cfgInfo))
+	a.state.AppendLog("VOICE", fmt.Sprintf("Auto-speak %s%s", status, cfgInfo), false)
+}
+
+func (a *TUIAdapter) refreshInterceptedMails() int {
+	var items []gmail.InterceptedEmail
+	if provider, ok := a.daemonProvider.(InterceptedMailProvider); ok && provider != nil {
+		items = provider.InterceptedEmails()
+	}
+	a.state.SetMailItems(items)
+	return len(items)
+}
+
+func (a *TUIAdapter) openMailsPane() {
+	count := a.refreshInterceptedMails()
+	a.state.mu.Lock()
+	a.state.ShowMailsPane = true
+	a.state.MailDetailScroll = 0
+	a.state.mu.Unlock()
+	a.state.AppendLog("WATCHER", fmt.Sprintf("Opened intercepted mails viewer (%d item(s))", count), false)
+}
+
+func (a *TUIAdapter) toggleMailsPane() {
+	a.state.mu.Lock()
+	currentlyOpen := a.state.ShowMailsPane
+	if currentlyOpen {
+		a.state.ShowMailsPane = false
+		a.state.mu.Unlock()
+		return
+	}
+	a.state.mu.Unlock()
+	a.openMailsPane()
+}
+
+func (a *TUIAdapter) moveMailSelection(delta int) {
+	a.state.mu.Lock()
+	defer a.state.mu.Unlock()
+	if len(a.state.MailItems) == 0 {
+		return
+	}
+	next := a.state.SelectedMail + delta
+	if next < 0 {
+		next = 0
+	}
+	if next >= len(a.state.MailItems) {
+		next = len(a.state.MailItems) - 1
+	}
+	if next != a.state.SelectedMail {
+		a.state.SelectedMail = next
+		a.state.MailDetailScroll = 0
+	}
+}
+
+func (a *TUIAdapter) handleMailsListCommand() {
+	a.refreshInterceptedMails()
+	a.state.mu.Lock()
+	items := append([]gmail.InterceptedEmail(nil), a.state.MailItems...)
+	a.state.mu.Unlock()
+
+	if len(items) == 0 {
+		a.state.AppendMessage(RoleSystem, "No emails intercepted yet by the Gmail watcher daemon.")
+		return
+	}
+
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("**Intercepted Mails (%d):**\n", len(items)))
+	for i, item := range items {
+		ts := item.InterceptedAt
+		if ts.IsZero() {
+			ts = item.Date
+		}
+		kind := "EXT"
+		if item.SelfMail {
+			kind = "SELF"
+		}
+		subj := strings.TrimSpace(item.Subject)
+		if subj == "" {
+			subj = "(No Subject)"
+		}
+		b.WriteString(fmt.Sprintf("%d. `[%s]` `%s` **%s** — %s (`%s`)\n",
+			i+1, kind, ts.Local().Format("15:04"), item.From, subj, item.Account))
+	}
+	b.WriteString("\nUse `/mails` or `Ctrl+E` to open the interactive mail viewer.")
+	a.state.AppendMessage(RoleSystem, strings.TrimSpace(b.String()))
 }
 
 func (a *TUIAdapter) handleDaemonAction(ctx context.Context, action, name string) {
@@ -1228,11 +1458,14 @@ func (a *TUIAdapter) submitTurn(ctx context.Context, prompt string) {
 			a.cancelActive = nil
 			a.turnMu.Unlock()
 		}()
-		a.consumeTurnStream(turnCtx, eventCh)
+		a.consumeTurnStream(turnCtx, eventCh, prompt)
 	}()
 }
 
-func (a *TUIAdapter) consumeTurnStream(ctx context.Context, eventCh <-chan gateway.OutboundEvent) {
+func (a *TUIAdapter) consumeTurnStream(ctx context.Context, eventCh <-chan gateway.OutboundEvent, userPrompt string) {
+	var collector gateway.ResponseTextCollector
+	var hadTurnErr bool
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -1251,8 +1484,30 @@ func (a *TUIAdapter) consumeTurnStream(ctx context.Context, eventCh <-chan gatew
 				a.state.StatusMessage = ""
 				a.state.mu.Unlock()
 				a.triggerRedraw()
+
+				if !hadTurnErr && a.IsVoiceEnabled() && a.gw != nil {
+					if finalText := collector.Text(); finalText != "" {
+						go func(origPrompt, text string) {
+							meta, speakErr := a.gw.SpeakText(context.Background(), text, gateway.SpeechPlayOptions{
+								Summarize:  true,
+								UserPrompt: origPrompt,
+								Channel:    "tui",
+							})
+							if speakErr != nil {
+								a.state.AppendLog("VOICE-ERR", speakErr.Error(), true)
+							} else {
+								a.state.AppendLog("VOICE", fmt.Sprintf("Spoke via %s (%s, %.1fs)", meta.Engine, meta.Voice, meta.DurationSeconds), false)
+							}
+							a.triggerRedraw()
+						}(userPrompt, finalText)
+					}
+				}
 				return
 			}
+			if ev.Type == gateway.EventTurnError {
+				hadTurnErr = true
+			}
+			collector.Process(ev)
 			a.demuxer.Process(ev)
 			a.triggerRedraw()
 		}
@@ -1315,6 +1570,13 @@ func (a *TUIAdapter) deleteWordBackwards() {
 
 func (a *TUIAdapter) updateSuggestions() {
 	a.state.mu.Lock()
+	if a.state.PendingHITL != nil && a.state.PendingHITL.RequiresSecret {
+		a.state.Suggestions = nil
+		a.state.IsSuggestVisible = false
+		a.state.SuggestNavigated = false
+		a.state.mu.Unlock()
+		return
+	}
 	matches, prefix, wordStart := a.engine.Query(a.state.InputBuffer, a.state.CursorPos)
 	a.state.Suggestions = matches
 	a.state.ActivePrefix = prefix

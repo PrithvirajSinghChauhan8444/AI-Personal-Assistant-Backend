@@ -37,10 +37,10 @@ func Run(ctx context.Context, opts Options, sysCfg bootstrap.Config) error {
 
 	switch {
 	case opts.Prompt != "":
-		return RunSingleTurn(ctx, stack.Gateway, activeSession, opts.Prompt)
+		return RunSingleTurnWithOptions(ctx, stack.Gateway, activeSession, opts.Prompt, opts.Speak)
 	case opts.Telegram:
 		return RunTelegramMode(ctx, stack, fullCleanup)
 	default:
-		return RunInteractiveMode(ctx, stack, activeSession, opts.TUI)
+		return RunInteractiveModeWithOptions(ctx, stack, activeSession, opts.TUI, opts.Speak)
 	}
 }

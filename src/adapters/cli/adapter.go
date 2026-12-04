@@ -34,6 +34,7 @@ type CLIAdapter struct {
 	in             io.Reader
 	out            io.Writer
 	daemonProvider DaemonProvider
+	voiceEnabled   bool
 }
 
 // NewCLIAdapter creates an adapter targeting the specified I/O streams.
@@ -60,15 +61,26 @@ func (a *CLIAdapter) SetDaemonProvider(dp DaemonProvider) {
 	a.daemonProvider = dp
 }
 
+// SetVoiceEnabled toggles automatic local TTS playback of final turn responses.
+func (a *CLIAdapter) SetVoiceEnabled(enabled bool) {
+	a.voiceEnabled = enabled
+}
+
 // StartInteractive launches the clean interactive terminal REPL session.
 func (a *CLIAdapter) StartInteractive(ctx context.Context) error {
 	repl := NewTerminalREPL(a.gw, a.in, a.out, a.sessionID)
 	repl.SetDaemonProvider(a.daemonProvider)
+	repl.SetVoiceEnabled(a.voiceEnabled)
 	return repl.Run(ctx)
 }
 
 // RunSingleTurn executes a single turn request to completion and streams output.
 func RunSingleTurn(ctx context.Context, gw *gateway.Gateway, rawReq gateway.InboundTurnRequest, out io.Writer) error {
+	return RunSingleTurnWithOptions(ctx, gw, rawReq, out, false)
+}
+
+// RunSingleTurnWithOptions executes a single turn request and optionally speaks the final response aloud.
+func RunSingleTurnWithOptions(ctx context.Context, gw *gateway.Gateway, rawReq gateway.InboundTurnRequest, out io.Writer, speak bool) error {
 	fmt.Fprint(out, RenderStatus("CLI", "Turn initiated. Connecting to control plane..."))
 
 	eventCh, _, err := gw.SubmitTurn(ctx, rawReq)
@@ -79,6 +91,7 @@ func RunSingleTurn(ctx context.Context, gw *gateway.Gateway, rawReq gateway.Inbo
 	streamRenderer := NewStreamRenderer(out)
 	defer streamRenderer.Flush()
 
+	var collector gateway.ResponseTextCollector
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	lastActivity := time.Now()
@@ -94,9 +107,22 @@ func RunSingleTurn(ctx context.Context, gw *gateway.Gateway, rawReq gateway.Inbo
 			}
 		case ev, ok := <-eventCh:
 			if !ok {
+				streamRenderer.Flush()
+				if speak && gw != nil {
+					if finalText := collector.Text(); finalText != "" {
+						if _, speakErr := gw.SpeakText(ctx, finalText, gateway.SpeechPlayOptions{
+							Summarize:  true,
+							UserPrompt: rawReq.Prompt,
+							Channel:    "cli",
+						}); speakErr != nil {
+							fmt.Fprint(out, RenderError(fmt.Sprintf("TTS playback failed: %v", speakErr)))
+						}
+					}
+				}
 				return nil
 			}
 			lastActivity = time.Now()
+			collector.Process(ev)
 			streamRenderer.RenderEvent(ev)
 		}
 	}

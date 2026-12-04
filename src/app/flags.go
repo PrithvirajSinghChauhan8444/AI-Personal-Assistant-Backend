@@ -15,6 +15,7 @@ type Options struct {
 	Telegram  bool
 	TUI       bool
 	LiveLogs  bool
+	Speak     bool
 }
 
 // ParseOptions reads config/system.json, parses CLI flags, and returns runtime options and config.
@@ -32,6 +33,7 @@ func ParseOptions() (Options, bootstrap.Config) {
 	runTelegram := flag.Bool("telegram", false, "Run Telegram Bot ingress gateway daemon")
 	runTUI := flag.Bool("tui", false, "Run full interactive dual-pane TUI adapter")
 	liveLogs := flag.Bool("live-logs", false, "Stream live operational logs directly to the server terminal")
+	speak := flag.Bool("speak", false, "Auto-speak final assistant responses using local neural TTS (Kokoro/Piper)")
 	flag.Parse()
 
 	sysCfg.WorkspaceDir = *workspaceDir
@@ -47,6 +49,7 @@ func ParseOptions() (Options, bootstrap.Config) {
 		Telegram:  *runTelegram,
 		TUI:       *runTUI,
 		LiveLogs:  *liveLogs,
+		Speak:     *speak,
 	}
 	return opts, sysCfg
 }

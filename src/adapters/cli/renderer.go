@@ -89,6 +89,7 @@ func RenderHelp() string {
 	builder.WriteString("  /models, /model list           - View available Google GenAI models\n")
 	builder.WriteString("  /model set <agent> <model>     - Update assigned model for an agent\n")
 	builder.WriteString("  /persona [name], /personas     - View or switch active assistant persona live mid-chat\n")
+	builder.WriteString("  /voice [on|off|toggle|engine]  - Toggle auto-speak for final responses (kokoro/piper)\n")
 	builder.WriteString("  /checkpoint                    - Save session snapshot\n")
 	builder.WriteString("  /clear                         - Clear the terminal screen\n")
 	builder.WriteString("  /exit, /quit                   - Terminate the assistant session\n\n")
@@ -381,6 +382,9 @@ func RenderHITLPrompt(prompt *gateway.HITLApprovalPrompt) string {
 	reason := fmt.Sprintf("Reason: %s", prompt.Reason)
 	args := fmt.Sprintf("Args:   %s", prompt.ArgumentsJSON)
 	promptText := BrandStyle.Render("Approve this action? [y/N]: ")
+	if prompt.RequiresSecret {
+		promptText = BrandStyle.Render("🔒 Enter sudo password (hidden; leave blank to deny): ")
+	}
 
 	content := fmt.Sprintf("%s\n%s\n%s\n%s\n\n%s", header, tool, reason, args, promptText)
 	return BoxBorder.BorderForeground(lipgloss.Color("#F59E0B")).Render(content) + "\n"

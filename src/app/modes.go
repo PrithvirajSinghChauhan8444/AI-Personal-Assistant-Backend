@@ -56,12 +56,17 @@ func RunPlanOnly(ctx context.Context, prompt string) error {
 
 // RunSingleTurn executes one CLI prompt turn and streams output to stdout.
 func RunSingleTurn(ctx context.Context, gw *gateway.Gateway, sessionID, prompt string) error {
+	return RunSingleTurnWithOptions(ctx, gw, sessionID, prompt, false)
+}
+
+// RunSingleTurnWithOptions executes one CLI prompt turn and optionally speaks the final answer aloud.
+func RunSingleTurnWithOptions(ctx context.Context, gw *gateway.Gateway, sessionID, prompt string, speak bool) error {
 	req := gateway.InboundTurnRequest{
 		SessionID: sessionID,
 		Channel:   gateway.ClientTypeCLI,
 		Prompt:    prompt,
 	}
-	if err := cli.RunSingleTurn(ctx, gw, req, os.Stdout); err != nil {
+	if err := cli.RunSingleTurnWithOptions(ctx, gw, req, os.Stdout, speak); err != nil {
 		return fmt.Errorf("turn error: %w", err)
 	}
 	return nil
@@ -70,28 +75,36 @@ func RunSingleTurn(ctx context.Context, gw *gateway.Gateway, sessionID, prompt s
 // RunTelegramMode runs the Telegram Bot daemon bound to the assistant stack.
 func RunTelegramMode(ctx context.Context, stack *bootstrap.Stack, cleanup func()) error {
 	return telegram.RunGateway(ctx, telegram.GatewayOptions{
-		Gateway:       stack.Gateway,
-		Store:         stack.Store,
-		ConfigDir:     "config",
-		TargetBinary:  filepath.Join("bin", "assistant"),
-		SourcePackage: "cmd/assistant/main.go",
-		BannerTitle:   "Telegram Bot Service",
-		Cleanup:       cleanup,
+		Gateway:        stack.Gateway,
+		Store:          stack.Store,
+		DaemonProvider: bootstrap.NewDaemonProvider(stack),
+		ConfigDir:      "config",
+		TargetBinary:   filepath.Join("bin", "assistant"),
+		SourcePackage:  "cmd/assistant/main.go",
+		BannerTitle:    "Telegram Bot Service",
+		Cleanup:        cleanup,
 	})
 }
 
 // RunInteractiveMode starts either the dual-pane TUI or the terminal REPL with daemon controls attached.
 func RunInteractiveMode(ctx context.Context, stack *bootstrap.Stack, sessionID string, useTUI bool) error {
+	return RunInteractiveModeWithOptions(ctx, stack, sessionID, useTUI, false)
+}
+
+// RunInteractiveModeWithOptions starts the TUI or CLI REPL with optional auto-speak voice mode enabled.
+func RunInteractiveModeWithOptions(ctx context.Context, stack *bootstrap.Stack, sessionID string, useTUI, speak bool) error {
 	daemons := bootstrap.NewDaemonProvider(stack)
 
 	var err error
 	if useTUI {
 		adapter := tui.NewTUIAdapter(stack.Gateway, os.Stdin, os.Stdout, sessionID)
 		adapter.SetDaemonProvider(daemons)
+		adapter.SetVoiceEnabled(speak)
 		err = adapter.StartInteractive(ctx)
 	} else {
 		adapter := cli.NewCLIAdapter(stack.Gateway, os.Stdin, os.Stdout, sessionID)
 		adapter.SetDaemonProvider(daemons)
+		adapter.SetVoiceEnabled(speak)
 		err = adapter.StartInteractive(ctx)
 	}
 

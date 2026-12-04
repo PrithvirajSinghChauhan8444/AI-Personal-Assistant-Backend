@@ -16,17 +16,20 @@ import (
 
 	"assistant/src/gateway"
 	"github.com/google/uuid"
+	"golang.org/x/term"
 )
 
 // TerminalREPL coordinates clean interactive client sessions over standard terminal I/O.
 type TerminalREPL struct {
 	gw             *gateway.Gateway
 	sessionID      string
+	in             io.Reader
 	reader         *bufio.Reader
 	out            io.Writer
 	renderMu       sync.Mutex
 	daemonProvider DaemonProvider
 	activeAgent    string
+	voiceEnabled   bool
 }
 
 // NewTerminalREPL creates an initialized REPL instance with an active session ID.
@@ -37,6 +40,7 @@ func NewTerminalREPL(gw *gateway.Gateway, in io.Reader, out io.Writer, sessionID
 	return &TerminalREPL{
 		gw:        gw,
 		sessionID: sessionID,
+		in:        in,
 		reader:    bufio.NewReader(in),
 		out:       out,
 	}
@@ -45,6 +49,11 @@ func NewTerminalREPL(gw *gateway.Gateway, in io.Reader, out io.Writer, sessionID
 // SetDaemonProvider binds the background daemon supervisor provider to the REPL.
 func (r *TerminalREPL) SetDaemonProvider(dp DaemonProvider) {
 	r.daemonProvider = dp
+}
+
+// SetVoiceEnabled enables or disables automatic TTS playback of final turn responses.
+func (r *TerminalREPL) SetVoiceEnabled(enabled bool) {
+	r.voiceEnabled = enabled
 }
 
 // Run starts the interactive prompt loop and processes turns until exit.
@@ -194,6 +203,14 @@ func (r *TerminalREPL) handleSlashCommand(ctx context.Context, input string) (ha
 			target = strings.TrimSpace(trimmed[len("/persona "):])
 		}
 		r.handlePersonasCommand(target)
+		return true, false
+
+	case lower == "/voice" || strings.HasPrefix(lower, "/voice "):
+		arg := ""
+		if strings.HasPrefix(lower, "/voice ") {
+			arg = strings.TrimSpace(trimmed[len("/voice "):])
+		}
+		r.handleVoiceCommand(arg)
 		return true, false
 
 	case strings.HasPrefix(lower, "/agent enable "):
@@ -510,7 +527,8 @@ func (r *TerminalREPL) handleAgentToggleCommand(agentID string, enable bool) {
 	}
 }
 
-func buildCuriosityPrompt(scope string) string {
+// BuildCuriosityPrompt translates a scope keyword into a structured Curiosity & System Audit prompt.
+func BuildCuriosityPrompt(scope string) string {
 	clean := strings.ToLower(strings.TrimSpace(scope))
 	switch clean {
 	case "", "full", "all", "deep":
@@ -553,7 +571,7 @@ func (r *TerminalREPL) handleCuriosityModeCommand(ctx context.Context, scope str
 	if r.gw == nil {
 		return
 	}
-	r.executeInteractiveTurn(ctx, buildCuriosityPrompt(scope))
+	r.executeInteractiveTurn(ctx, BuildCuriosityPrompt(scope))
 }
 
 func (r *TerminalREPL) executeInteractiveTurn(ctx context.Context, prompt string) {
@@ -591,9 +609,23 @@ func (r *TerminalREPL) executeInteractiveTurn(ctx context.Context, prompt string
 		return
 	}
 
-	turnErr := r.consumeTurnStream(turnCtx, eventCh)
+	turnErr, finalText := r.consumeTurnStream(turnCtx, eventCh)
 	if turnErr != "" && r.gw != nil && r.gw.IsQuotaExceeded(turnErr) {
 		r.handleQuotaLimitFallback(ctx, prompt, req.TargetAgent, turnErr)
+		return
+	}
+	if turnErr == "" && r.voiceEnabled && r.gw != nil && finalText != "" {
+		go func(userPrompt, text string) {
+			if _, speakErr := r.gw.SpeakText(ctx, text, gateway.SpeechPlayOptions{
+				Summarize:  true,
+				UserPrompt: userPrompt,
+				Channel:    "cli",
+			}); speakErr != nil {
+				r.renderMu.Lock()
+				fmt.Fprintf(r.out, "\n%s TTS playback failed: %v\n", ErrorStyle.Render("⚠"), speakErr)
+				r.renderMu.Unlock()
+			}
+		}(prompt, finalText)
 	}
 }
 
@@ -715,10 +747,11 @@ func (r *TerminalREPL) watchTurnInterrupt(ctx context.Context, sigCh <-chan os.S
 	}
 }
 
-func (r *TerminalREPL) consumeTurnStream(ctx context.Context, eventCh <-chan gateway.OutboundEvent) string {
+func (r *TerminalREPL) consumeTurnStream(ctx context.Context, eventCh <-chan gateway.OutboundEvent) (string, string) {
 	streamRenderer := NewStreamRenderer(r.out)
 	defer streamRenderer.Flush()
 
+	var collector gateway.ResponseTextCollector
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	lastActivity := time.Now()
@@ -727,7 +760,7 @@ func (r *TerminalREPL) consumeTurnStream(ctx context.Context, eventCh <-chan gat
 	for {
 		select {
 		case <-ctx.Done():
-			return lastErr
+			return lastErr, collector.Text()
 		case <-ticker.C:
 			elapsed := time.Since(lastActivity).Truncate(time.Second)
 			if elapsed >= 2*time.Second {
@@ -735,7 +768,7 @@ func (r *TerminalREPL) consumeTurnStream(ctx context.Context, eventCh <-chan gat
 			}
 		case ev, ok := <-eventCh:
 			if !ok {
-				return lastErr
+				return lastErr, collector.Text()
 			}
 			lastActivity = time.Now()
 			if ev.Type == gateway.EventHITLRequest {
@@ -748,10 +781,54 @@ func (r *TerminalREPL) consumeTurnStream(ctx context.Context, eventCh <-chan gat
 						lastErr = ev.TextDelta
 					}
 				}
+				collector.Process(ev)
 				streamRenderer.RenderEvent(ev)
 			}
 		}
 	}
+}
+
+func (r *TerminalREPL) handleVoiceCommand(arg string) {
+	action, engine, err := gateway.ParseVoiceCommand(arg)
+	if err != nil {
+		fmt.Fprintf(r.out, "%s %v\n", ErrorStyle.Render("❌"), err)
+		return
+	}
+
+	switch action {
+	case "on":
+		r.voiceEnabled = true
+	case "off":
+		r.voiceEnabled = false
+	case "toggle":
+		r.voiceEnabled = !r.voiceEnabled
+	case "engine":
+		if r.gw == nil {
+			fmt.Fprintf(r.out, "%s Gateway unavailable to update speech engine.\n", ErrorStyle.Render("❌"))
+			return
+		}
+		if _, err := r.gw.UpdateSpeechConfig(gateway.SpeechConfigUpdate{Engine: &engine}); err != nil {
+			fmt.Fprintf(r.out, "%s Failed to update speech engine: %v\n", ErrorStyle.Render("❌"), err)
+			return
+		}
+		r.voiceEnabled = true
+	}
+
+	stateStr := DimStyle.Render("OFF")
+	if r.voiceEnabled {
+		stateStr = SuccessStyle.Render("ON")
+	}
+	cfgSummary := ""
+	if r.gw != nil {
+		if cfg, cfgErr := r.gw.GetSpeechConfig(); cfgErr == nil {
+			voice := cfg.VoiceKokoro
+			if cfg.Engine == "piper" {
+				voice = cfg.VoicePiper
+			}
+			cfgSummary = fmt.Sprintf(" (engine: %s, voice: %s, speed: %.1fx)", cfg.Engine, voice, cfg.Speed)
+		}
+	}
+	fmt.Fprintf(r.out, "🔊 Auto-speak final responses: %s%s\n", stateStr, DimStyle.Render(cfgSummary))
 }
 
 func (r *TerminalREPL) handleHITLPrompt(ctx context.Context, prompt *gateway.HITLApprovalPrompt) {
@@ -760,22 +837,47 @@ func (r *TerminalREPL) handleHITLPrompt(ctx context.Context, prompt *gateway.HIT
 	}
 	fmt.Fprint(r.out, RenderHITLPrompt(prompt))
 
-	line, err := r.reader.ReadString('\n')
-	if err != nil {
-		return
+	var approved bool
+	var secret string
+	if prompt.RequiresSecret {
+		secret, approved = r.readHITLSecret()
+	} else {
+		line, err := r.reader.ReadString('\n')
+		if err != nil {
+			return
+		}
+		trimmed := strings.ToLower(strings.TrimSpace(line))
+		approved = trimmed == "y" || trimmed == "yes"
 	}
-
-	trimmed := strings.ToLower(strings.TrimSpace(line))
-	approved := trimmed == "y" || trimmed == "yes"
 
 	resp := gateway.HITLResponse{
 		RequestID:   prompt.RequestID,
 		SessionID:   r.sessionID,
 		Approved:    approved,
+		Secret:      secret,
 		RespondedAt: time.Now().UTC(),
 	}
 
 	if err := r.gw.RespondHITL(ctx, resp); err != nil {
 		fmt.Fprint(r.out, RenderError(fmt.Sprintf("Failed to submit approval: %v", err)))
 	}
+}
+
+func (r *TerminalREPL) readHITLSecret() (string, bool) {
+	if inFile, ok := r.in.(*os.File); ok && term.IsTerminal(int(inFile.Fd())) {
+		raw, err := term.ReadPassword(int(inFile.Fd()))
+		fmt.Fprintln(r.out)
+		if err != nil {
+			return "", false
+		}
+		secret := strings.TrimRight(string(raw), "\r\n")
+		clear(raw)
+		return secret, secret != ""
+	}
+	line, err := r.reader.ReadString('\n')
+	if err != nil {
+		return "", false
+	}
+	secret := strings.TrimRight(line, "\r\n")
+	return secret, secret != ""
 }

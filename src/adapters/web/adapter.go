@@ -12,11 +12,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"assistant/src/gateway"
+	"assistant/src/tools"
+	"assistant/src/tools/fs"
 	"github.com/google/uuid"
 )
 
@@ -29,6 +32,7 @@ type WebAdapter struct {
 	gw          *gateway.Gateway
 	mux         *http.ServeMux
 	server      *http.Server
+	ttsTool     tools.Tool
 	clientsMu   sync.RWMutex
 	sseClients  map[string]map[chan gateway.OutboundEvent]struct{} // sessionID -> set of channels
 	wsClients   map[string]map[net.Conn]struct{}                   // sessionID -> set of conns
@@ -39,12 +43,13 @@ type WebAdapter struct {
 
 // TurnSubmissionPayload represents JSON body for POST /api/turn.
 type TurnSubmissionPayload struct {
-	SessionID           string              `json:"session_id"`
-	UserID              string              `json:"user_id"`
-	Prompt              string              `json:"prompt"`
-	TargetAgent         string              `json:"target_agent,omitempty"`
-	Trigger             gateway.TriggerType `json:"trigger,omitempty"`
-	AllowedCapabilities []string            `json:"allowed_capabilities,omitempty"`
+	SessionID           string                    `json:"session_id"`
+	UserID              string                    `json:"user_id"`
+	Prompt              string                    `json:"prompt"`
+	TargetAgent         string                    `json:"target_agent,omitempty"`
+	Trigger             gateway.TriggerType       `json:"trigger,omitempty"`
+	AllowedCapabilities []string                  `json:"allowed_capabilities,omitempty"`
+	Attachments         []gateway.MediaAttachment `json:"attachments,omitempty"`
 }
 
 // HITLSubmissionPayload represents JSON body for POST /api/hitl.
@@ -60,6 +65,7 @@ func NewWebAdapter(gw *gateway.Gateway) *WebAdapter {
 	adapter := &WebAdapter{
 		gw:         gw,
 		mux:        http.NewServeMux(),
+		ttsTool:    fs.NewAudioSpeakTool(),
 		sseClients: make(map[string]map[chan gateway.OutboundEvent]struct{}),
 		wsClients:  make(map[string]map[net.Conn]struct{}),
 		allSSE:     make(map[chan gateway.OutboundEvent]struct{}),
@@ -91,6 +97,8 @@ func (a *WebAdapter) registerRoutes() {
 	a.mux.HandleFunc("/api/hitl", a.handleHITL)
 	a.mux.HandleFunc("/api/personas", a.handlePersonas)
 	a.mux.HandleFunc("/api/persona", a.handleSetPersona)
+	a.mux.HandleFunc("/api/speech", a.handleSpeechConfig)
+	a.mux.HandleFunc("/api/speech/synthesize", a.handleSpeechSynthesize)
 	a.mux.HandleFunc("/api/stream", a.handleSSE)
 	a.mux.HandleFunc("/ws", a.handleWS)
 }
@@ -108,7 +116,7 @@ func (a *WebAdapter) handleTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if strings.TrimSpace(payload.Prompt) == "" {
+	if strings.TrimSpace(payload.Prompt) == "" && len(payload.Attachments) == 0 {
 		http.Error(w, "prompt cannot be empty", http.StatusBadRequest)
 		return
 	}
@@ -126,6 +134,7 @@ func (a *WebAdapter) handleTurn(w http.ResponseWriter, r *http.Request) {
 		TargetAgent:         payload.TargetAgent,
 		AllowedCapabilities: payload.AllowedCapabilities,
 		Prompt:              payload.Prompt,
+		Attachments:         payload.Attachments,
 	}
 
 	eventCh, normalizedReq, err := a.gw.SubmitTurn(r.Context(), inbound)
@@ -285,6 +294,169 @@ func (a *WebAdapter) handleSetPersona(w http.ResponseWriter, r *http.Request) {
 		"active_persona": chosen.ID,
 		"persona":        chosen,
 	})
+}
+
+// GET/POST /api/speech - Inspect or update config/speech.json neural TTS configuration
+func (a *WebAdapter) handleSpeechConfig(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		cfg, err := a.gw.GetSpeechConfig()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(cfg)
+	case http.MethodPost:
+		var patch gateway.SpeechConfigUpdate
+		if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+			http.Error(w, fmt.Sprintf("invalid JSON body: %v", err), http.StatusBadRequest)
+			return
+		}
+		updated, err := a.gw.UpdateSpeechConfig(patch)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"status": "success",
+			"config": updated,
+		})
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// POST /api/speech/synthesize - Synthesizes text via configured Kokoro/Piper neural TTS
+func (a *WebAdapter) handleSpeechSynthesize(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var payload struct {
+		Text       string   `json:"text"`
+		Engine     string   `json:"engine,omitempty"`
+		Voice      string   `json:"voice,omitempty"`
+		Speed      *float64 `json:"speed,omitempty"`
+		Play       *bool    `json:"play,omitempty"`
+		Format     string   `json:"format,omitempty"`
+		Summarize  bool     `json:"summarize,omitempty"`
+		UserPrompt string   `json:"user_prompt,omitempty"`
+		Channel    string   `json:"channel,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		http.Error(w, fmt.Sprintf("invalid JSON body: %v", err), http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(payload.Text) == "" {
+		http.Error(w, "text cannot be empty", http.StatusBadRequest)
+		return
+	}
+
+	format := strings.ToLower(strings.TrimSpace(payload.Format))
+	if format == "" {
+		format = "wav"
+	}
+	if format != "wav" && format != "json" {
+		http.Error(w, "format must be 'wav' or 'json'", http.StatusBadRequest)
+		return
+	}
+
+	var tmpWav string
+	playFlag := false
+	if format == "wav" {
+		tmp, err := os.CreateTemp("", "me2_web_tts_*.wav")
+		if err != nil {
+			http.Error(w, fmt.Sprintf("failed to allocate temp WAV file: %v", err), http.StatusInternalServerError)
+			return
+		}
+		tmpWav = tmp.Name()
+		_ = tmp.Close()
+		defer os.Remove(tmpWav)
+		if payload.Play != nil {
+			playFlag = *payload.Play
+		}
+	} else {
+		playFlag = true
+		if payload.Play != nil {
+			playFlag = *payload.Play
+		}
+	}
+
+	argsMap := map[string]interface{}{
+		"text": payload.Text,
+		"play": playFlag,
+	}
+	if payload.Engine != "" {
+		argsMap["engine"] = payload.Engine
+	}
+	if payload.Voice != "" {
+		argsMap["voice"] = payload.Voice
+	}
+	if payload.Speed != nil {
+		argsMap["speed"] = *payload.Speed
+	}
+	if tmpWav != "" {
+		argsMap["output_path"] = tmpWav
+	}
+	if payload.Summarize {
+		argsMap["summarize"] = true
+		if payload.UserPrompt != "" {
+			argsMap["user_prompt"] = payload.UserPrompt
+		}
+		if payload.Channel != "" {
+			argsMap["channel"] = payload.Channel
+		} else {
+			argsMap["channel"] = "web"
+		}
+	}
+
+	argsBytes, err := json.Marshal(argsMap)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to encode TTS arguments: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	res, err := a.ttsTool.Execute(r.Context(), string(argsBytes))
+	if err != nil || res.IsError {
+		errMsg := "speech synthesis failed"
+		if err != nil {
+			errMsg = err.Error()
+		} else if res.Stderr != "" {
+			errMsg = res.Stderr
+		}
+		http.Error(w, errMsg, http.StatusInternalServerError)
+		return
+	}
+
+	if format == "json" {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(res.Stdout))
+		return
+	}
+
+	wavBytes, err := os.ReadFile(tmpWav)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to read synthesized WAV: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	var meta struct {
+		Engine string `json:"engine"`
+		Voice  string `json:"voice"`
+	}
+	_ = json.Unmarshal([]byte(res.Stdout), &meta)
+	if meta.Engine != "" {
+		w.Header().Set("X-TTS-Engine", meta.Engine)
+	}
+	if meta.Voice != "" {
+		w.Header().Set("X-TTS-Voice", meta.Voice)
+	}
+	w.Header().Set("Content-Type", "audio/wav")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(wavBytes)
 }
 
 // GET /api/stream - Server-Sent Events (SSE) streaming endpoint

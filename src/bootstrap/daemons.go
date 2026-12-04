@@ -154,3 +154,11 @@ func (p *DaemonProvider) bridgeStatus() cli.DaemonStatus {
 		Detail: "resident bridge process stopped",
 	}
 }
+
+// InterceptedEmails returns recent emails intercepted by the background Gmail watcher daemon.
+func (p *DaemonProvider) InterceptedEmails() []gmail.InterceptedEmail {
+	if p.mailWatcher == nil {
+		return nil
+	}
+	return p.mailWatcher.InterceptedEmails()
+}
