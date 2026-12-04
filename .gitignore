@@ -21,7 +21,7 @@ Memory/
 *.db-shm
 *.db-wal
 workspace/data/*.db*
-workspace/logs/
+**/workspace/logs/
 workspace/artifacts/*
 !workspace/artifacts/.gitkeep
 .playwright-mcp/
@@ -84,3 +84,4 @@ dist/
 *.tsbuildinfo
 .impeccable/
 .gemini/
+.deepcode/
