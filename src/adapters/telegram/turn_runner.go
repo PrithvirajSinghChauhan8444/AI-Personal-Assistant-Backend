@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -36,8 +37,13 @@ type TurnRunner struct {
 	activeSubtask    string
 	activeTool       string
 	planSummary      string
+	statusDetail     string
+	thoughtBuffer    strings.Builder
+	thoughtPreview   string
 	answerBuffer     strings.Builder
 	finalized        bool
+	quotaErr         string
+	onQuotaExceeded  func(ctx context.Context, errMsg string)
 
 	uploadWg     sync.WaitGroup
 	uploadMu     sync.Mutex
@@ -76,6 +82,13 @@ func NewTurnRunner(
 	}
 }
 
+// SetOnQuotaExceeded registers a callback invoked when a turn fails with an HTTP 429 / quota exceeded error.
+func (r *TurnRunner) SetOnQuotaExceeded(fn func(ctx context.Context, errMsg string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onQuotaExceeded = fn
+}
+
 // Run submits the turn to the Gateway and processes the outbound event stream to completion.
 func (r *TurnRunner) Run(ctx context.Context) error {
 	// Register synchronous session file share handler so fs_share_file delivers directly
@@ -102,16 +115,23 @@ func (r *TurnRunner) Run(ctx context.Context) error {
 	eventCh, _, err := r.gw.SubmitTurn(ctx, rawReq)
 	if err != nil {
 		r.sendErrorMessage(ctx, fmt.Sprintf("Failed to initiate turn: %v", err))
+		r.maybeNotifyQuota(ctx, err.Error())
 		return err
 	}
 
+	r.ConsumeEvents(ctx, eventCh)
+	return nil
+}
+
+// ConsumeEvents streams outbound events from an already-initiated turn or checkpoint resume to Telegram.
+func (r *TurnRunner) ConsumeEvents(ctx context.Context, eventCh <-chan gateway.OutboundEvent) {
 	// Start typing heartbeat
 	heartbeatDone := make(chan struct{})
 	defer close(heartbeatDone)
 	go r.runTypingHeartbeat(ctx, heartbeatDone)
 
 	// Send initial status message
-	initialStatus := FormatStatusHTML(r.currentPhase, "", "", "", "")
+	initialStatus := FormatStatusDetailHTML(r.currentPhase, "", "", "", "", "", "")
 	if msgID, err := r.client.SendMessage(ctx, r.chatID, initialStatus); err == nil {
 		r.mu.Lock()
 		r.statusMsgID = msgID
@@ -120,12 +140,42 @@ func (r *TurnRunner) Run(ctx context.Context) error {
 		r.mu.Unlock()
 	}
 
-	// Process event stream
 	for ev := range eventCh {
 		r.handleEvent(ctx, ev)
 	}
 
-	return nil
+	r.mu.Lock()
+	quotaErr := r.quotaErr
+	notFinalized := !r.finalized
+	statusMsgID := r.statusMsgID
+	if notFinalized && ctx.Err() != nil {
+		r.finalized = true
+	}
+	r.mu.Unlock()
+
+	if notFinalized && ctx.Err() != nil {
+		cancelCtx := WithMessageThreadID(context.Background(), MessageThreadIDFromContext(ctx))
+		cancelMsg := "🛑 <b>Turn cancelled.</b>"
+		if statusMsgID != 0 {
+			_ = r.client.EditMessageText(cancelCtx, r.chatID, statusMsgID, cancelMsg)
+		} else {
+			_, _ = r.client.SendMessage(cancelCtx, r.chatID, cancelMsg)
+		}
+		return
+	}
+
+	if quotaErr != "" {
+		r.maybeNotifyQuota(ctx, quotaErr)
+	}
+}
+
+func (r *TurnRunner) maybeNotifyQuota(ctx context.Context, errMsg string) {
+	r.mu.Lock()
+	cb := r.onQuotaExceeded
+	r.mu.Unlock()
+	if cb != nil && r.gw != nil && r.gw.IsQuotaExceeded(errMsg) {
+		cb(ctx, errMsg)
+	}
 }
 
 func (r *TurnRunner) runTypingHeartbeat(ctx context.Context, done <-chan struct{}) {
@@ -160,9 +210,43 @@ func (r *TurnRunner) handleEvent(ctx context.Context, ev gateway.OutboundEvent) 
 		}
 		r.requestThrottledEditLocked(ctx)
 
+	case gateway.EventPlanDiagnostic:
+		if strings.TrimSpace(ev.StatusMsg) != "" {
+			r.statusDetail = strings.TrimSpace(ev.StatusMsg)
+		} else if strings.TrimSpace(ev.Error) != "" {
+			r.statusDetail = strings.TrimSpace(ev.Error)
+		}
+		r.requestThrottledEditLocked(ctx)
+
+	case gateway.EventStatusUpdate:
+		if strings.TrimSpace(ev.StatusMsg) != "" {
+			r.statusDetail = strings.TrimSpace(ev.StatusMsg)
+		}
+		r.requestThrottledEditLocked(ctx)
+
+	case gateway.EventThoughtChunk:
+		if ev.TextDelta != "" {
+			r.thoughtBuffer.WriteString(ev.TextDelta)
+			r.thoughtPreview = summarizeThoughtPreview(r.thoughtBuffer.String())
+			r.requestThrottledEditLocked(ctx)
+		}
+
+	case gateway.EventThoughtComplete:
+		r.thoughtBuffer.Reset()
+		r.thoughtPreview = ""
+		r.requestThrottledEditLocked(ctx)
+
 	case gateway.EventSubtaskStart:
 		if ev.Subtask != nil {
 			r.activeWorker = ev.Subtask.Worker
+			r.activeSubtask = fmt.Sprintf("%s: %s", ev.Subtask.SubtaskID, ev.Subtask.Description)
+		}
+		r.requestThrottledEditLocked(ctx)
+
+	case gateway.EventSubtaskProgress:
+		if strings.TrimSpace(ev.StatusMsg) != "" {
+			r.statusDetail = strings.TrimSpace(ev.StatusMsg)
+		} else if ev.Subtask != nil && strings.TrimSpace(ev.Subtask.Description) != "" {
 			r.activeSubtask = fmt.Sprintf("%s: %s", ev.Subtask.SubtaskID, ev.Subtask.Description)
 		}
 		r.requestThrottledEditLocked(ctx)
@@ -210,11 +294,14 @@ func (r *TurnRunner) handleEvent(ctx context.Context, ev gateway.OutboundEvent) 
 		if r.finalized {
 			return
 		}
+		r.thoughtBuffer.Reset()
+		r.thoughtPreview = ""
 		if strings.EqualFold(ev.AgentName, "summarizer") && r.activeWorker != "summarizer" {
 			r.answerBuffer.Reset()
 			r.activeWorker = "summarizer"
 		}
-		r.answerBuffer.WriteString(ev.TextDelta)
+		aDelta := ev.TextDelta
+		r.answerBuffer.WriteString(aDelta)
 
 	case gateway.EventHITLRequest:
 		r.handleHITLPromptLocked(ctx, ev.HITL)
@@ -228,6 +315,8 @@ func (r *TurnRunner) handleEvent(ctx context.Context, ev gateway.OutboundEvent) 
 			return
 		}
 		r.finalized = true
+		r.thoughtBuffer.Reset()
+		r.thoughtPreview = ""
 		r.finalizeTurnLocked(ctx, ev.Metrics)
 
 	case gateway.EventTurnError:
@@ -235,8 +324,42 @@ func (r *TurnRunner) handleEvent(ctx context.Context, ev gateway.OutboundEvent) 
 			return
 		}
 		r.finalized = true
-		r.sendErrorMessageLocked(ctx, ev.Error)
+		r.thoughtBuffer.Reset()
+		r.thoughtPreview = ""
+		errMsg := ev.Error
+		if errMsg == "" {
+			errMsg = ev.TextDelta
+		}
+		if r.gw != nil && r.gw.IsQuotaExceeded(errMsg) {
+			r.quotaErr = errMsg
+		}
+		r.sendErrorMessageLocked(ctx, errMsg)
 	}
+}
+
+func summarizeThoughtPreview(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	lines := strings.Split(trimmed, "\n")
+	latest := ""
+	for i := len(lines) - 1; i >= 0; i-- {
+		cand := strings.TrimSpace(lines[i])
+		if cand != "" {
+			latest = cand
+			break
+		}
+	}
+	if latest == "" {
+		return ""
+	}
+	const maxRunes = 140
+	runes := []rune(latest)
+	if len(runes) > maxRunes {
+		return "..." + string(runes[len(runes)-maxRunes+3:])
+	}
+	return latest
 }
 
 func (r *TurnRunner) requestThrottledEditLocked(ctx context.Context) {
@@ -244,7 +367,7 @@ func (r *TurnRunner) requestThrottledEditLocked(ctx context.Context) {
 		return
 	}
 
-	newText := FormatStatusHTML(r.currentPhase, r.planSummary, r.activeWorker, r.activeSubtask, r.activeTool)
+	newText := FormatStatusDetailHTML(r.currentPhase, r.planSummary, r.activeWorker, r.activeSubtask, r.activeTool, r.statusDetail, r.thoughtPreview)
 	if newText == r.lastRenderedText {
 		return
 	}
@@ -258,13 +381,14 @@ func (r *TurnRunner) requestThrottledEditLocked(ctx context.Context) {
 		r.pendingEdit = false
 	} else if !r.pendingEdit {
 		r.pendingEdit = true
+		deferredCtx := WithMessageThreadID(context.Background(), MessageThreadIDFromContext(ctx))
 		time.AfterFunc(r.throttleInterval-elapsed, func() {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			if r.pendingEdit && r.statusMsgID != 0 {
-				deferredText := FormatStatusHTML(r.currentPhase, r.planSummary, r.activeWorker, r.activeSubtask, r.activeTool)
+				deferredText := FormatStatusDetailHTML(r.currentPhase, r.planSummary, r.activeWorker, r.activeSubtask, r.activeTool, r.statusDetail, r.thoughtPreview)
 				if deferredText != r.lastRenderedText {
-					_ = r.client.EditMessageText(context.Background(), r.chatID, r.statusMsgID, deferredText)
+					_ = r.client.EditMessageText(deferredCtx, r.chatID, r.statusMsgID, deferredText)
 					r.lastRenderedText = deferredText
 					r.lastEditTime = time.Now()
 				}
@@ -327,6 +451,66 @@ func (r *TurnRunner) finalizeTurnLocked(ctx context.Context, metrics *gateway.Tu
 			_, _ = r.client.SendMessage(ctx, r.chatID, chunk)
 		}
 	}
+
+	if r.sessionMgr != nil && r.sessionMgr.IsVoiceEnabled(r.chatID, MessageThreadIDFromContext(ctx)) && r.gw != nil {
+		r.deliverVoiceReplyLocked(ctx, finalAnswer)
+	}
+}
+
+func (r *TurnRunner) deliverVoiceReplyLocked(ctx context.Context, rawText string) {
+	tmpDir, err := os.MkdirTemp("", "tg_voice_*")
+	if err != nil {
+		return
+	}
+	defer os.RemoveAll(tmpDir)
+
+	wavPath := filepath.Join(tmpDir, "reply.wav")
+	noPlay := false
+	meta, err := r.gw.SpeakText(ctx, rawText, gateway.SpeechPlayOptions{
+		OutputPath: wavPath,
+		Play:       &noPlay,
+		Summarize:  true,
+		UserPrompt: r.prompt,
+		Channel:    "telegram",
+	})
+	if err != nil {
+		_, _ = r.client.SendMessage(ctx, r.chatID, fmt.Sprintf("⚠️ <i>Voice synthesis skipped: %s</i>", escapeTelegramHTML(err.Error())))
+		return
+	}
+
+	caption := ""
+	if meta.Engine != "" && meta.Voice != "" {
+		caption = fmt.Sprintf("🔊 %s (%s)", meta.Engine, meta.Voice)
+	}
+
+	_ = r.client.SendChatAction(ctx, r.chatID, "record_voice")
+
+	// Prefer native Telegram voice bubble (OGG/Opus) when ffmpeg + VoiceSender are available.
+	if voiceSender, ok := r.client.(VoiceSender); ok {
+		oggPath := filepath.Join(tmpDir, "reply.ogg")
+		if convertWavToOpus(ctx, wavPath, oggPath) {
+			if _, sendErr := voiceSender.SendVoiceWithConfirmation(ctx, r.chatID, oggPath, caption); sendErr == nil {
+				return
+			}
+		}
+	}
+	if audioSender, ok := r.client.(AudioSender); ok {
+		if _, sendErr := audioSender.SendAudioWithConfirmation(ctx, r.chatID, wavPath, caption); sendErr == nil {
+			return
+		}
+	}
+	_, _ = r.client.SendDocumentWithConfirmation(ctx, r.chatID, wavPath, caption)
+}
+
+func convertWavToOpus(ctx context.Context, wavPath, oggPath string) bool {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return false
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, ffmpegPath, "-y", "-i", wavPath, "-c:a", "libopus", "-b:a", "32k", oggPath)
+	return cmd.Run() == nil
 }
 
 func (r *TurnRunner) deliverAsDocumentLocked(ctx context.Context, rawContent string, fallbackChunks []string, metrics *gateway.TurnMetrics) {

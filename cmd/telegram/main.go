@@ -72,12 +72,13 @@ func run(ctx context.Context, cfg telegramRuntimeConfig) error {
 	defer fullCleanup()
 
 	return telegram.RunGateway(ctx, telegram.GatewayOptions{
-		Gateway:       stack.Gateway,
-		Store:         stack.Store,
-		ConfigDir:     "config",
-		TargetBinary:  filepath.Join("bin", "telegram"),
-		SourcePackage: "cmd/telegram/main.go",
-		BannerTitle:   "Telegram Remote Gateway",
-		Cleanup:       fullCleanup,
+		Gateway:        stack.Gateway,
+		Store:          stack.Store,
+		DaemonProvider: bootstrap.NewDaemonProvider(stack),
+		ConfigDir:      "config",
+		TargetBinary:   filepath.Join("bin", "telegram"),
+		SourcePackage:  "cmd/telegram/main.go",
+		BannerTitle:    "Telegram Remote Gateway",
+		Cleanup:        fullCleanup,
 	})
 }

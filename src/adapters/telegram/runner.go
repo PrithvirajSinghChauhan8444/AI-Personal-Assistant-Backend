@@ -17,15 +17,16 @@ var ErrMissingBotToken = errors.New("TELEGRAM_BOT_TOKEN is not configured")
 
 // GatewayOptions configures the shared Telegram gateway runner used by CLI entrypoints.
 type GatewayOptions struct {
-	Gateway       *gateway.Gateway
-	Store         session.Store
-	ConfigDir     string
-	TargetBinary  string
-	SourcePackage string
-	BannerTitle   string
-	Cleanup       func()
-	Out           io.Writer
-	ErrOut        io.Writer
+	Gateway        *gateway.Gateway
+	Store          session.Store
+	DaemonProvider DaemonProvider
+	ConfigDir      string
+	TargetBinary   string
+	SourcePackage  string
+	BannerTitle    string
+	Cleanup        func()
+	Out            io.Writer
+	ErrOut         io.Writer
 }
 
 // RunGateway initializes and runs the Telegram BotService until ctx is canceled.
@@ -88,6 +89,7 @@ func applyGatewayOptions(tgCfg Config, opts GatewayOptions) Config {
 	tgCfg.Client = httpClient
 	tgCfg.Gateway = opts.Gateway
 	tgCfg.Store = opts.Store
+	tgCfg.DaemonProvider = opts.DaemonProvider
 	tgCfg.ConfigDir = configDir
 	tgCfg.Restarter = NewProcessRestarter(ProcessRestarterConfig{
 		TargetBinary:  opts.TargetBinary,

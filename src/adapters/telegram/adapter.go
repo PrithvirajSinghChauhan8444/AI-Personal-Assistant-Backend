@@ -23,14 +23,17 @@ type TelegramAdapter struct {
 	pendingEdit      bool
 	lastRenderedText string
 	currentPhase     gateway.ExecutionPhase
-	activeWorker  string
-	activeSubtask string
-	activeTool    string
-	planSummary   string
-	answerBuffer  strings.Builder
-	finalized     bool
-	closed        bool
-	uploadWg      sync.WaitGroup
+	activeWorker   string
+	activeSubtask  string
+	activeTool     string
+	planSummary    string
+	statusDetail   string
+	thoughtBuffer  strings.Builder
+	thoughtPreview string
+	answerBuffer   strings.Builder
+	finalized      bool
+	closed         bool
+	uploadWg       sync.WaitGroup
 }
 
 // NewTelegramAdapter constructs a TelegramAdapter observer for the specified chat.
@@ -71,9 +74,43 @@ func (a *TelegramAdapter) OnEvent(ctx context.Context, ev gateway.OutboundEvent)
 		}
 		a.requestThrottledEdit(ctx)
 
+	case gateway.EventPlanDiagnostic:
+		if strings.TrimSpace(ev.StatusMsg) != "" {
+			a.statusDetail = strings.TrimSpace(ev.StatusMsg)
+		} else if strings.TrimSpace(ev.Error) != "" {
+			a.statusDetail = strings.TrimSpace(ev.Error)
+		}
+		a.requestThrottledEdit(ctx)
+
+	case gateway.EventStatusUpdate:
+		if strings.TrimSpace(ev.StatusMsg) != "" {
+			a.statusDetail = strings.TrimSpace(ev.StatusMsg)
+		}
+		a.requestThrottledEdit(ctx)
+
+	case gateway.EventThoughtChunk:
+		if ev.TextDelta != "" {
+			a.thoughtBuffer.WriteString(ev.TextDelta)
+			a.thoughtPreview = summarizeThoughtPreview(a.thoughtBuffer.String())
+			a.requestThrottledEdit(ctx)
+		}
+
+	case gateway.EventThoughtComplete:
+		a.thoughtBuffer.Reset()
+		a.thoughtPreview = ""
+		a.requestThrottledEdit(ctx)
+
 	case gateway.EventSubtaskStart:
 		if ev.Subtask != nil {
 			a.activeWorker = ev.Subtask.Worker
+			a.activeSubtask = fmt.Sprintf("%s: %s", ev.Subtask.SubtaskID, ev.Subtask.Description)
+		}
+		a.requestThrottledEdit(ctx)
+
+	case gateway.EventSubtaskProgress:
+		if strings.TrimSpace(ev.StatusMsg) != "" {
+			a.statusDetail = strings.TrimSpace(ev.StatusMsg)
+		} else if ev.Subtask != nil && strings.TrimSpace(ev.Subtask.Description) != "" {
 			a.activeSubtask = fmt.Sprintf("%s: %s", ev.Subtask.SubtaskID, ev.Subtask.Description)
 		}
 		a.requestThrottledEdit(ctx)
@@ -114,6 +151,8 @@ func (a *TelegramAdapter) OnEvent(ctx context.Context, ev gateway.OutboundEvent)
 		if a.finalized {
 			return
 		}
+		a.thoughtBuffer.Reset()
+		a.thoughtPreview = ""
 		if strings.EqualFold(ev.AgentName, "summarizer") && a.activeWorker != "summarizer" {
 			a.answerBuffer.Reset()
 			a.activeWorker = "summarizer"
@@ -132,6 +171,8 @@ func (a *TelegramAdapter) OnEvent(ctx context.Context, ev gateway.OutboundEvent)
 			return
 		}
 		a.finalized = true
+		a.thoughtBuffer.Reset()
+		a.thoughtPreview = ""
 		a.finalizeTurn(ctx, ev.Metrics)
 
 	case gateway.EventTurnError:
@@ -139,6 +180,8 @@ func (a *TelegramAdapter) OnEvent(ctx context.Context, ev gateway.OutboundEvent)
 			return
 		}
 		a.finalized = true
+		a.thoughtBuffer.Reset()
+		a.thoughtPreview = ""
 		a.handleError(ctx, ev.Error)
 	}
 }
@@ -196,7 +239,7 @@ func (a *TelegramAdapter) requestThrottledEdit(ctx context.Context) {
 }
 
 func (a *TelegramAdapter) buildStatusMessage() string {
-	return FormatStatusHTML(a.currentPhase, a.planSummary, a.activeWorker, a.activeSubtask, a.activeTool)
+	return FormatStatusDetailHTML(a.currentPhase, a.planSummary, a.activeWorker, a.activeSubtask, a.activeTool, a.statusDetail, a.thoughtPreview)
 }
 
 func (a *TelegramAdapter) handleHITLPrompt(ctx context.Context, hitl *gateway.HITLApprovalPrompt) {

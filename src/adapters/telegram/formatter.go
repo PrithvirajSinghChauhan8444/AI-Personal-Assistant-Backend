@@ -120,6 +120,11 @@ func FormatStatus(phase gateway.ExecutionPhase, planSummary, activeWorker, activ
 
 // FormatStatusHTML renders a rich Telegram HTML status card with emoji badges and progress indicators.
 func FormatStatusHTML(phase gateway.ExecutionPhase, planSummary, activeWorker, activeSubtask, activeTool string) string {
+	return FormatStatusDetailHTML(phase, planSummary, activeWorker, activeSubtask, activeTool, "", "")
+}
+
+// FormatStatusDetailHTML renders a rich Telegram HTML status card including live status details and thinking progress.
+func FormatStatusDetailHTML(phase gateway.ExecutionPhase, planSummary, activeWorker, activeSubtask, activeTool, statusDetail, thoughtPreview string) string {
 	var sb strings.Builder
 	sb.WriteString("🤖 <b>AI Assistant — Processing</b>\n")
 	sb.WriteString("━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
@@ -152,6 +157,12 @@ func FormatStatusHTML(phase gateway.ExecutionPhase, planSummary, activeWorker, a
 	if activeTool != "" {
 		sb.WriteString(fmt.Sprintf("• <b>Tool in flight:</b> 🛠 <code>%s</code>\n", escapeTelegramHTML(activeTool)))
 	}
+	if statusDetail != "" {
+		sb.WriteString(fmt.Sprintf("• <b>Status:</b> %s\n", escapeTelegramHTML(statusDetail)))
+	}
+	if thoughtPreview != "" {
+		sb.WriteString(fmt.Sprintf("• <b>Thinking:</b> <i>%s</i>\n", escapeTelegramHTML(thoughtPreview)))
+	}
 
 	return sb.String()
 }
@@ -164,6 +175,10 @@ func FormatHITLPrompt(hitl *gateway.HITLApprovalPrompt) (string, *InlineKeyboard
 
 	text := fmt.Sprintf("⚠️ *Approval Required*\n\nTool: `%s`\nReason: %s\n\n_Choose an option below or reply with Approve / Deny:_",
 		hitl.ToolName, hitl.Reason)
+	if hitl.RequiresSecret {
+		text = fmt.Sprintf("⚠️ *Approval Required*\n\nTool: `%s`\nReason: %s\n\n🔒 _This command requires a local sudo password and cannot be elevated from Telegram unless sudo credentials are cached or NOPASSWD is configured._",
+			hitl.ToolName, hitl.Reason)
+	}
 
 	markup := &InlineKeyboardMarkup{
 		InlineKeyboard: [][]InlineKeyboardButton{
@@ -197,18 +212,40 @@ func FormatMetricsHTML(metrics *gateway.TurnMetrics) string {
 
 // FormatHelp returns command usage documentation.
 func FormatHelp() string {
-	return `🤖 *AI Assistant — Telegram Gateway Commands*
+	return `🤖 <b>AI Assistant — Telegram Gateway Commands</b>
+━━━━━━━━━━━━━━━━━━━━━━━━━━
+<b>Chat &amp; Execution</b>
+• Send any text (or <code>@agent &lt;prompt&gt;</code>) to run a turn.
+• <code>/cancel</code> or <code>/stop</code> — Cancel the currently running turn.
+• <code>/status</code> — Live execution state, active agent, model &amp; system vitals.
+• <code>/approve [reason]</code> · <code>/deny [reason]</code> — Resolve pending HITL approval.
 
-• Send any text prompt to initiate an interactive turn.
-• */login* ` + "`[account]`" + ` — Connect Google Workspace account & get authorization login link.
-• */getfile* ` + "`[--files] <path...>`" + ` — Send file(s), globs, or directories (zipped by default, or use --files) directly to this chat.
-• */reset* or */clear* — Start a fresh conversation session.
-• */status* — View live execution phase and active tasks.
-• */persona* ` + "`[name]`" + ` — View or switch active assistant persona live (` + "`current`, `buddy`, `companion`" + `).
-• */restart* — Rebuild and restart the assistant server to apply changes.
-• */approve* ` + "`[reason]`" + ` — Authorize a paused HITL tool execution.
-• */deny* ` + "`[reason]`" + ` — Reject a pending HITL tool execution.
-• */help* — Show this guidance menu.`
+<b>Agents &amp; Models</b>
+• <code>/switch [agent|auto]</code> — Sticky target an agent (or return to manager).
+• <code>/agents</code> — List agents, status, models &amp; tools.
+• <code>/agent enable|disable &lt;id&gt;</code> · <code>/agent model &lt;id&gt; &lt;model&gt;</code>
+• <code>/models</code> — List available Google GenAI models.
+• <code>/model set &lt;agent&gt; &lt;model&gt;</code> — Switch an agent's model.
+• <code>/persona [name]</code> · <code>/personas</code> — View or switch active persona.
+• <code>/voice [on|off|toggle|kokoro|piper]</code> — Toggle voice-note replies.
+• <code>/curiosity [scope]</code> · <code>/audit [scope]</code> — Run PC &amp; profile audit.
+
+<b>Sessions &amp; History</b>
+• <code>/session</code> — Show active session ID, agent &amp; model.
+• <code>/sessions</code> — List recent conversation sessions.
+• <code>/resume [session_id]</code> — Resume latest or specific session.
+• <code>/history [limit]</code> — Show recent messages in active session.
+• <code>/rename &lt;title&gt;</code> · <code>/fork [msg_id]</code> — Rename or fork session.
+• <code>/archive [session_id]</code> · <code>/delete &lt;session_id&gt;</code> — Archive or delete.
+• <code>/checkpoint</code> — Save state &amp; inspect pending HITL checkpoints.
+• <code>/reset</code> · <code>/clear</code> · <code>/new</code> — Start a fresh session.
+
+<b>Files, Auth &amp; Server</b>
+• <code>/getfile [--files] &lt;path...&gt;</code> — Send files, globs, or zipped folders.
+• <code>/login [account] [force]</code> — Connect Google Workspace OAuth.
+• <code>/daemons</code> · <code>/daemon start|stop|restart &lt;name&gt;</code> — Manage daemons.
+• <code>/restart [quick|rebuild]</code> — Hot-reload or rebuild server.
+• <code>/help</code> — Show this command reference.`
 }
 
 // FormatAccessDenied returns a security rejection message displaying the numeric ID.

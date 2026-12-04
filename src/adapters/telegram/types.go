@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"assistant/src/adapters/cli"
 	"assistant/src/gateway"
 	"assistant/src/orchestrator/session"
 )
@@ -41,11 +42,55 @@ type Chat struct {
 
 // Message represents a Telegram message.
 type Message struct {
-	MessageID int    `json:"message_id"`
-	From      *User  `json:"from,omitempty"`
-	Chat      *Chat  `json:"chat"`
-	Text      string `json:"text,omitempty"`
-	Date      int64  `json:"date"`
+	MessageID       int      `json:"message_id"`
+	MessageThreadID int      `json:"message_thread_id,omitempty"`
+	From            *User    `json:"from,omitempty"`
+	Chat            *Chat    `json:"chat"`
+	ReplyToMessage  *Message `json:"reply_to_message,omitempty"`
+	Text            string   `json:"text,omitempty"`
+	Date            int64    `json:"date"`
+}
+
+// DaemonStatus represents the operational status of a background daemon service.
+type DaemonStatus = cli.DaemonStatus
+
+// DaemonProvider exposes lifecycle operations and health inspection for background daemons.
+type DaemonProvider = cli.DaemonProvider
+
+// PendingQuotaFallback stores context for an interactive HTTP 429 model fallback prompt.
+type PendingQuotaFallback struct {
+	ID          string
+	ChatID      int64
+	ThreadID    int
+	SessionID   string
+	TargetAgent string
+	Prompt      string
+	Models      []string
+	CreatedAt   time.Time
+}
+
+type threadIDContextKey struct{}
+
+// WithMessageThreadID attaches a Telegram forum topic thread ID to ctx for outbound API calls.
+func WithMessageThreadID(ctx context.Context, threadID int) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if threadID <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, threadIDContextKey{}, threadID)
+}
+
+// MessageThreadIDFromContext retrieves an attached Telegram forum topic thread ID from ctx.
+func MessageThreadIDFromContext(ctx context.Context) int {
+	if ctx == nil {
+		return 0
+	}
+	if v, ok := ctx.Value(threadIDContextKey{}).(int); ok && v > 0 {
+		return v
+	}
+	return 0
 }
 
 // InlineKeyboardButton represents one button in an inline keyboard.
@@ -145,6 +190,9 @@ type Config struct {
 
 	// SessionTimeout defines the inactivity duration after which a fresh session is started (default: 2 hours).
 	SessionTimeout time.Duration
+
+	// DaemonProvider exposes background daemon status and lifecycle controls.
+	DaemonProvider DaemonProvider
 }
 
 // DefaultThrottleInterval is the default rate limit delay between progress edits.
@@ -158,3 +206,13 @@ const DefaultMaxMessageLength = 3500
 
 // DefaultSessionTimeout is the default inactivity timeout after which a new Telegram session is started.
 const DefaultSessionTimeout = 2 * time.Hour
+
+// VoiceSender is an optional BotClient extension for uploading native Telegram voice notes (sendVoice).
+type VoiceSender interface {
+	SendVoiceWithConfirmation(ctx context.Context, chatID int64, filePath string, caption string) (*SentDocumentResult, error)
+}
+
+// AudioSender is an optional BotClient extension for uploading audio tracks (sendAudio).
+type AudioSender interface {
+	SendAudioWithConfirmation(ctx context.Context, chatID int64, filePath string, caption string) (*SentDocumentResult, error)
+}

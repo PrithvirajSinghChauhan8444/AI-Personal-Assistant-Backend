@@ -105,6 +105,9 @@ func (c *HTTPBotClient) SendMessageWithMarkup(ctx context.Context, chatID int64,
 		"text":       text,
 		"parse_mode": string(mode),
 	}
+	if threadID := MessageThreadIDFromContext(ctx); threadID > 0 {
+		payload["message_thread_id"] = threadID
+	}
 	if markup != nil {
 		payload["reply_markup"] = markup
 	}
@@ -197,6 +200,9 @@ func (c *HTTPBotClient) SendChatAction(ctx context.Context, chatID int64, action
 		"chat_id": chatID,
 		"action":  action,
 	}
+	if threadID := MessageThreadIDFromContext(ctx); threadID > 0 {
+		payload["message_thread_id"] = threadID
+	}
 
 	var res struct {
 		OK          bool   `json:"ok"`
@@ -221,12 +227,26 @@ func (c *HTTPBotClient) SendDocument(ctx context.Context, chatID int64, filePath
 // SendDocumentWithConfirmation uploads a file from disk to Telegram as a document using an exact
 // Content-Length streaming body, handles 429 rate-limit retries, and returns Telegram's confirmed message metadata.
 func (c *HTTPBotClient) SendDocumentWithConfirmation(ctx context.Context, chatID int64, filePath string, caption string) (*SentDocumentResult, error) {
+	return c.sendMediaWithConfirmation(ctx, "sendDocument", "document", chatID, filePath, caption)
+}
+
+// SendAudioWithConfirmation uploads an audio file via Telegram sendAudio and returns message/file confirmation.
+func (c *HTTPBotClient) SendAudioWithConfirmation(ctx context.Context, chatID int64, filePath string, caption string) (*SentDocumentResult, error) {
+	return c.sendMediaWithConfirmation(ctx, "sendAudio", "audio", chatID, filePath, caption)
+}
+
+// SendVoiceWithConfirmation uploads a voice note (OGG/Opus) via Telegram sendVoice and returns confirmation.
+func (c *HTTPBotClient) SendVoiceWithConfirmation(ctx context.Context, chatID int64, filePath string, caption string) (*SentDocumentResult, error) {
+	return c.sendMediaWithConfirmation(ctx, "sendVoice", "voice", chatID, filePath, caption)
+}
+
+func (c *HTTPBotClient) sendMediaWithConfirmation(ctx context.Context, method, formField string, chatID int64, filePath, caption string) (*SentDocumentResult, error) {
 	stat, err := os.Stat(filePath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to stat document %q: %w", filePath, err)
+		return nil, fmt.Errorf("failed to stat %s %q: %w", formField, filePath, err)
 	}
 	if stat.IsDir() {
-		return nil, fmt.Errorf("cannot send directory %q as document", filePath)
+		return nil, fmt.Errorf("cannot send directory %q as %s", filePath, formField)
 	}
 	if stat.Size() == 0 {
 		return nil, fmt.Errorf("cannot send empty (0-byte) file %q to Telegram", filePath)
@@ -245,7 +265,7 @@ func (c *HTTPBotClient) SendDocumentWithConfirmation(ctx context.Context, chatID
 	}
 
 	safeCaption := truncateCaptionRunes(caption, 1024)
-	url := fmt.Sprintf("%s/bot%s/sendDocument", c.baseURL, c.token)
+	url := fmt.Sprintf("%s/bot%s/%s", c.baseURL, c.token, method)
 
 	const maxAttempts = 3
 	for attempt := 0; attempt < maxAttempts; attempt++ {
@@ -253,7 +273,7 @@ func (c *HTTPBotClient) SendDocumentWithConfirmation(ctx context.Context, chatID
 			return nil, ctxErr
 		}
 
-		res, retryAfter, attemptErr := c.sendDocumentOnce(ctx, url, chatID, filePath, stat.Size(), safeCaption)
+		res, retryAfter, attemptErr := c.sendMediaOnce(ctx, url, method, formField, chatID, filePath, stat.Size(), safeCaption)
 		if attemptErr == nil {
 			return res, nil
 		}
@@ -268,12 +288,14 @@ func (c *HTTPBotClient) SendDocumentWithConfirmation(ctx context.Context, chatID
 		return nil, attemptErr
 	}
 
-	return nil, fmt.Errorf("sendDocument failed after %d attempts", maxAttempts)
+	return nil, fmt.Errorf("%s failed after %d attempts", method, maxAttempts)
 }
 
-func (c *HTTPBotClient) sendDocumentOnce(
+func (c *HTTPBotClient) sendMediaOnce(
 	ctx context.Context,
 	url string,
+	method string,
+	formField string,
 	chatID int64,
 	filePath string,
 	fileSize int64,
@@ -281,7 +303,7 @@ func (c *HTTPBotClient) sendDocumentOnce(
 ) (*SentDocumentResult, time.Duration, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
-		return nil, 0, fmt.Errorf("failed to open document %q: %w", filePath, err)
+		return nil, 0, fmt.Errorf("failed to open %s %q: %w", formField, filePath, err)
 	}
 	defer file.Close()
 
@@ -290,13 +312,18 @@ func (c *HTTPBotClient) sendDocumentOnce(
 	if err := bodyWriter.WriteField("chat_id", strconv.FormatInt(chatID, 10)); err != nil {
 		return nil, 0, fmt.Errorf("failed to write chat_id field: %w", err)
 	}
+	if threadID := MessageThreadIDFromContext(ctx); threadID > 0 {
+		if err := bodyWriter.WriteField("message_thread_id", strconv.Itoa(threadID)); err != nil {
+			return nil, 0, fmt.Errorf("failed to write message_thread_id field: %w", err)
+		}
+	}
 	if caption != "" {
 		if err := bodyWriter.WriteField("caption", caption); err != nil {
 			return nil, 0, fmt.Errorf("failed to write caption field: %w", err)
 		}
 	}
-	if _, err := bodyWriter.CreateFormFile("document", filepath.Base(filePath)); err != nil {
-		return nil, 0, fmt.Errorf("failed to create document multipart header: %w", err)
+	if _, err := bodyWriter.CreateFormFile(formField, filepath.Base(filePath)); err != nil {
+		return nil, 0, fmt.Errorf("failed to create %s multipart header: %w", formField, err)
 	}
 
 	footerBytes := []byte("\r\n--" + bodyWriter.Boundary() + "--\r\n")
@@ -310,22 +337,27 @@ func (c *HTTPBotClient) sendDocumentOnce(
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bodyReader)
 	if err != nil {
-		return nil, 0, fmt.Errorf("failed to create sendDocument request: %w", err)
+		return nil, 0, fmt.Errorf("failed to create %s request: %w", method, err)
 	}
 	req.ContentLength = totalLen
 	req.Header.Set("Content-Type", bodyWriter.FormDataContentType())
 
 	resp, err := c.uploadClient.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("sendDocument request failed: %w", err)
+		return nil, 0, fmt.Errorf("%s request failed: %w", method, err)
 	}
 	defer resp.Body.Close()
 
 	respBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, 0, fmt.Errorf("failed to read sendDocument response: %w", err)
+		return nil, 0, fmt.Errorf("failed to read %s response: %w", method, err)
 	}
 
+	type mediaFileMeta struct {
+		FileID   string `json:"file_id"`
+		FileName string `json:"file_name"`
+		FileSize int64  `json:"file_size"`
+	}
 	var res struct {
 		OK          bool   `json:"ok"`
 		Description string `json:"description"`
@@ -333,17 +365,15 @@ func (c *HTTPBotClient) sendDocumentOnce(
 			RetryAfter int `json:"retry_after"`
 		} `json:"parameters"`
 		Result struct {
-			MessageID int `json:"message_id"`
-			Document  struct {
-				FileID   string `json:"file_id"`
-				FileName string `json:"file_name"`
-				FileSize int64  `json:"file_size"`
-			} `json:"document"`
+			MessageID int           `json:"message_id"`
+			Document  mediaFileMeta `json:"document"`
+			Audio     mediaFileMeta `json:"audio"`
+			Voice     mediaFileMeta `json:"voice"`
 		} `json:"result"`
 	}
 
 	if err := json.Unmarshal(respBytes, &res); err != nil {
-		return nil, 0, fmt.Errorf("failed to decode sendDocument response (HTTP %d): %w", resp.StatusCode, err)
+		return nil, 0, fmt.Errorf("failed to decode %s response (HTTP %d): %w", method, resp.StatusCode, err)
 	}
 
 	if resp.StatusCode == http.StatusTooManyRequests || (!res.OK && res.Parameters.RetryAfter > 0) {
@@ -353,18 +383,25 @@ func (c *HTTPBotClient) sendDocumentOnce(
 		} else if retrySec > 15 {
 			retrySec = 15
 		}
-		return nil, time.Duration(retrySec) * time.Second, fmt.Errorf("telegram sendDocument rate limited: %s", res.Description)
+		return nil, time.Duration(retrySec) * time.Second, fmt.Errorf("telegram %s rate limited: %s", method, res.Description)
 	}
 
 	if !res.OK {
-		return nil, 0, fmt.Errorf("telegram sendDocument error: %s", res.Description)
+		return nil, 0, fmt.Errorf("telegram %s error: %s", method, res.Description)
+	}
+
+	meta := res.Result.Document
+	if formField == "audio" {
+		meta = res.Result.Audio
+	} else if formField == "voice" {
+		meta = res.Result.Voice
 	}
 
 	return &SentDocumentResult{
 		MessageID: res.Result.MessageID,
-		FileID:    res.Result.Document.FileID,
-		FileName:  res.Result.Document.FileName,
-		FileSize:  res.Result.Document.FileSize,
+		FileID:    meta.FileID,
+		FileName:  meta.FileName,
+		FileSize:  meta.FileSize,
 	}, 0, nil
 }
 
@@ -545,6 +582,7 @@ type MockBotClient struct {
 	mu                 sync.Mutex
 	SentMessages       []string
 	SentMarkups        []*InlineKeyboardMarkup
+	SentThreadIDs      []int
 	EditedTexts        []string
 	ChatActions        []string
 	SentDocuments      []MockSentDocument
@@ -572,6 +610,7 @@ func (m *MockBotClient) SendMessageWithMarkup(ctx context.Context, chatID int64,
 	m.NextMsgID++
 	m.SentMessages = append(m.SentMessages, text)
 	m.SentMarkups = append(m.SentMarkups, markup)
+	m.SentThreadIDs = append(m.SentThreadIDs, MessageThreadIDFromContext(ctx))
 	return m.NextMsgID, nil
 }
 
@@ -699,6 +738,24 @@ func (m *MockBotClient) GetSentDocuments() []MockSentDocument {
 	defer m.mu.Unlock()
 	copied := make([]MockSentDocument, len(m.SentDocuments))
 	copy(copied, m.SentDocuments)
+	return copied
+}
+
+// GetSentThreadIDs returns a thread-safe copy of message_thread_id values captured on sent messages.
+func (m *MockBotClient) GetSentThreadIDs() []int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	copied := make([]int, len(m.SentThreadIDs))
+	copy(copied, m.SentThreadIDs)
+	return copied
+}
+
+// GetSentMarkups returns a thread-safe copy of inline keyboard markups attached to sent messages.
+func (m *MockBotClient) GetSentMarkups() []*InlineKeyboardMarkup {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	copied := make([]*InlineKeyboardMarkup, len(m.SentMarkups))
+	copy(copied, m.SentMarkups)
 	return copied
 }
 

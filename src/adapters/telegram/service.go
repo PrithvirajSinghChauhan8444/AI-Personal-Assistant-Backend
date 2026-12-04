@@ -14,7 +14,13 @@ import (
 	"assistant/src/tools"
 	"assistant/src/tools/fs"
 	"assistant/src/tools/workspace"
+	"github.com/google/uuid"
 )
+
+type activeTurn struct {
+	id     string
+	cancel context.CancelFunc
+}
 
 // BotService orchestrates the long-polling Telegram ingress daemon, security whitelisting,
 // interactive commands, callback queries, and turn execution.
@@ -23,17 +29,21 @@ type BotService struct {
 	gw               *gateway.Gateway
 	sessionMgr       *SessionManager
 	restarter        Restarter
+	daemonProvider   DaemonProvider
 	configDir        string
 	throttleInterval time.Duration
 	pollingTimeout   time.Duration
 	maxMessageLength int
 
-	mu        sync.Mutex
-	running   bool
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
-	busyMu    sync.Mutex
-	busyChats map[int64]bool
+	mu                  sync.Mutex
+	running             bool
+	pollCtx             context.Context
+	cancel              context.CancelFunc
+	wg                  sync.WaitGroup
+	busyMu              sync.Mutex
+	activeTurns         map[string]activeTurn
+	consumerMu          sync.Mutex
+	registeredConsumers map[string]struct{}
 }
 
 // NewBotService constructs a new BotService instance with the given configuration.
@@ -71,15 +81,17 @@ func NewBotService(cfg Config) (*BotService, error) {
 	}
 
 	bot := &BotService{
-		client:           cfg.Client,
-		gw:               cfg.Gateway,
-		sessionMgr:       NewSessionManagerWithStore(cfg.AllowedUserIDs, cfg.Store, cfg.SessionTimeout),
-		restarter:        restarter,
-		configDir:        configDir,
-		throttleInterval: throttle,
-		pollingTimeout:   timeout,
-		maxMessageLength: maxLen,
-		busyChats:        make(map[int64]bool),
+		client:              cfg.Client,
+		gw:                  cfg.Gateway,
+		sessionMgr:          NewSessionManagerWithStore(cfg.AllowedUserIDs, cfg.Store, cfg.SessionTimeout),
+		restarter:           restarter,
+		daemonProvider:      cfg.DaemonProvider,
+		configDir:           configDir,
+		throttleInterval:    throttle,
+		pollingTimeout:      timeout,
+		maxMessageLength:    maxLen,
+		activeTurns:         make(map[string]activeTurn),
+		registeredConsumers: make(map[string]struct{}),
 	}
 
 	if pr, ok := restarter.(*ProcessRestarter); ok {
@@ -87,6 +99,13 @@ func NewBotService(cfg Config) (*BotService, error) {
 	}
 
 	return bot, nil
+}
+
+// SetDaemonProvider attaches a background daemon supervisor provider to the bot service.
+func (s *BotService) SetDaemonProvider(dp DaemonProvider) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.daemonProvider = dp
 }
 
 // Start initiates the long-polling ingress loop in a background goroutine.
@@ -97,18 +116,44 @@ func (s *BotService) Start(ctx context.Context) error {
 		return fmt.Errorf("telegram: bot service is already running")
 	}
 	pollCtx, cancel := context.WithCancel(ctx)
+	s.pollCtx = pollCtx
 	s.cancel = cancel
 	s.running = true
 	s.mu.Unlock()
+
+	// Register wildcard autonomous consumer so background watcher alerts reach Telegram
+	if s.gw != nil {
+		s.ensureAutonomousConsumer("*")
+	}
 
 	// Register commands with Telegram UI for the native [/] menu button
 	commands := []BotCommand{
 		{Command: "start", Description: "Start interacting with AI assistant"},
 		{Command: "help", Description: "Show available commands & instructions"},
+		{Command: "cancel", Description: "Cancel the currently running turn"},
+		{Command: "status", Description: "View live execution & system vitals"},
+		{Command: "switch", Description: "Target a specific agent or auto mode"},
+		{Command: "agents", Description: "List registered agents & models"},
+		{Command: "agent", Description: "Manage agents (enable, disable, model)"},
+		{Command: "models", Description: "List available Google GenAI models"},
+		{Command: "model", Description: "Update assigned model for an agent"},
+		{Command: "persona", Description: "View or switch active assistant persona"},
+		{Command: "voice", Description: "Toggle voice-note replies (/voice on|off|kokoro|piper)"},
+		{Command: "curiosity", Description: "Enter Curiosity PC & profile audit mode"},
+		{Command: "session", Description: "Show active session ID, agent & model"},
+		{Command: "sessions", Description: "List saved conversation sessions"},
+		{Command: "resume", Description: "Resume latest or specific session"},
+		{Command: "history", Description: "View recent messages in current session"},
+		{Command: "rename", Description: "Rename the active session"},
+		{Command: "fork", Description: "Branch a new session from current one"},
+		{Command: "archive", Description: "Archive a conversation session"},
+		{Command: "delete", Description: "Permanently delete a saved session"},
+		{Command: "checkpoint", Description: "Save state & inspect pending approvals"},
+		{Command: "daemons", Description: "View background daemon statuses"},
+		{Command: "daemon", Description: "Control daemons (start, stop, restart)"},
 		{Command: "login", Description: "Connect Google Workspace account (get login link)"},
 		{Command: "getfile", Description: "Send file(s), globs, or directories to Telegram"},
 		{Command: "reset", Description: "Clear context and start fresh session"},
-		{Command: "status", Description: "View live execution and active tasks"},
 		{Command: "restart", Description: "Restart assistant server to apply changes"},
 		{Command: "approve", Description: "Authorize a paused HITL action"},
 		{Command: "deny", Description: "Reject a paused HITL action"},
@@ -141,7 +186,38 @@ func (s *BotService) Stop() {
 	}
 	s.mu.Unlock()
 
+	if s.gw != nil {
+		s.consumerMu.Lock()
+		for sessID := range s.registeredConsumers {
+			s.gw.UnregisterAutonomousConsumer(sessID)
+		}
+		s.registeredConsumers = make(map[string]struct{})
+		s.consumerMu.Unlock()
+	}
+
 	s.wg.Wait()
+}
+
+func (s *BotService) serviceContext() context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pollCtx != nil {
+		return s.pollCtx
+	}
+	return context.Background()
+}
+
+func (s *BotService) ensureAutonomousConsumer(sessionID string) {
+	if s.gw == nil || sessionID == "" {
+		return
+	}
+	s.consumerMu.Lock()
+	defer s.consumerMu.Unlock()
+	if _, exists := s.registeredConsumers[sessionID]; exists {
+		return
+	}
+	s.registeredConsumers[sessionID] = struct{}{}
+	s.gw.RegisterAutonomousConsumer(sessionID, s.handleAutonomousTurn)
 }
 
 // SessionManager returns the underlying session manager.
@@ -150,25 +226,50 @@ func (s *BotService) SessionManager() *SessionManager {
 }
 
 func (s *BotService) isChatBusy(chatID int64) bool {
-	s.busyMu.Lock()
-	defer s.busyMu.Unlock()
-	return s.busyChats[chatID]
+	return s.isTopicBusy(chatID, 0)
 }
 
-func (s *BotService) tryAcquireChat(chatID int64) bool {
+func (s *BotService) isTopicBusy(chatID int64, threadID int) bool {
 	s.busyMu.Lock()
 	defer s.busyMu.Unlock()
-	if s.busyChats[chatID] {
-		return false
+	_, busy := s.activeTurns[chatTopicKey(chatID, threadID)]
+	return busy
+}
+
+func (s *BotService) tryAcquireTurn(chatID int64, threadID int, cancel context.CancelFunc) (string, bool) {
+	key := chatTopicKey(chatID, threadID)
+	s.busyMu.Lock()
+	defer s.busyMu.Unlock()
+	if _, busy := s.activeTurns[key]; busy {
+		return "", false
 	}
-	s.busyChats[chatID] = true
-	return true
+	turnID := uuid.NewString()[:8]
+	s.activeTurns[key] = activeTurn{id: turnID, cancel: cancel}
+	return turnID, true
 }
 
-func (s *BotService) releaseChat(chatID int64) {
+func (s *BotService) releaseTurn(chatID int64, threadID int, turnID string) {
+	key := chatTopicKey(chatID, threadID)
 	s.busyMu.Lock()
 	defer s.busyMu.Unlock()
-	delete(s.busyChats, chatID)
+	if cur, ok := s.activeTurns[key]; ok && (turnID == "" || cur.id == turnID) {
+		delete(s.activeTurns, key)
+	}
+}
+
+func (s *BotService) cancelActiveTurn(chatID int64, threadID int) bool {
+	key := chatTopicKey(chatID, threadID)
+	s.busyMu.Lock()
+	cur, ok := s.activeTurns[key]
+	if ok {
+		delete(s.activeTurns, key)
+	}
+	s.busyMu.Unlock()
+	if ok && cur.cancel != nil {
+		cur.cancel()
+		return true
+	}
+	return false
 }
 
 func (s *BotService) pollLoop(ctx context.Context) {
@@ -225,6 +326,8 @@ func (s *BotService) handleMessage(ctx context.Context, msg *Message) {
 
 	chatID := msg.Chat.ID
 	userID := msg.From.ID
+	threadID := msg.MessageThreadID
+	msgCtx := WithMessageThreadID(ctx, threadID)
 	isPrivate := msg.Chat.Type == "" || msg.Chat.Type == "private"
 	text := strings.TrimSpace(msg.Text)
 
@@ -232,7 +335,7 @@ func (s *BotService) handleMessage(ctx context.Context, msg *Message) {
 	if !s.sessionMgr.IsAuthorized(userID) {
 		// Only send access denied in private chat or if user explicitly invoked a bot command
 		if isPrivate || strings.HasPrefix(text, "/") {
-			_, _ = s.client.SendMessage(ctx, chatID, FormatAccessDenied(userID))
+			_, _ = s.client.SendMessage(msgCtx, chatID, FormatAccessDenied(userID))
 		}
 		return
 	}
@@ -242,58 +345,93 @@ func (s *BotService) handleMessage(ctx context.Context, msg *Message) {
 	}
 
 	// Handle OAuth authorization callback redirect URLs or codes pasted by user during login
-	if s.checkPendingOAuthCallback(ctx, chatID, text) {
+	if s.checkPendingOAuthCallbackTopic(msgCtx, chatID, threadID, text) {
 		return
 	}
 
 	if strings.HasPrefix(text, "/") {
-		s.handleCommand(ctx, chatID, userID, text)
+		s.handleCommand(msgCtx, chatID, userID, threadID, text)
 		return
 	}
 
 	// Handle simple approve/deny text replies to pending HITL requests
-	if handled := s.checkPendingHITLTextReply(ctx, chatID, text); handled {
+	if handled := s.checkPendingHITLTextReply(msgCtx, chatID, threadID, text); handled {
 		return
 	}
 
-	// Guard against concurrent turns in the same chat
-	if !s.tryAcquireChat(chatID) {
-		_, _ = s.client.SendMessage(ctx, chatID, "⏳ A task is already in progress in this chat. Please wait for it to complete or use */reset*.")
+	sessionID := s.sessionMgr.GetOrCreateTopicSession(chatID, threadID)
+	s.ensureAutonomousConsumer(sessionID)
+
+	prompt := enrichPromptWithReplyContext(text, msg.ReplyToMessage)
+	s.startTurnAsync(msgCtx, chatID, userID, threadID, sessionID, prompt)
+}
+
+func enrichPromptWithReplyContext(text string, reply *Message) string {
+	if reply == nil {
+		return text
+	}
+	quoted := strings.TrimSpace(reply.Text)
+	if quoted == "" {
+		return text
+	}
+	sender := "previous message"
+	if reply.From != nil {
+		if reply.From.IsBot {
+			sender = "assistant"
+		} else if reply.From.FirstName != "" {
+			sender = reply.From.FirstName
+		} else if reply.From.Username != "" {
+			sender = "@" + reply.From.Username
+		}
+	}
+	return fmt.Sprintf("[Replying to %s: %q]\n\n%s", sender, truncateForTelegram(quoted, 400), text)
+}
+
+func (s *BotService) startTurnAsync(ctx context.Context, chatID int64, userID int64, threadID int, sessionID string, prompt string) {
+	turnCtx, turnCancel := context.WithCancel(WithMessageThreadID(ctx, threadID))
+	turnID, acquired := s.tryAcquireTurn(chatID, threadID, turnCancel)
+	if !acquired {
+		turnCancel()
+		_, _ = s.client.SendMessage(ctx, chatID, "⏳ A task is already in progress in this chat. Wait for it to finish, send <b>/cancel</b>, or use <b>/reset</b>.")
 		return
 	}
 
-	sessionID := s.sessionMgr.GetOrCreateSession(chatID)
 	runner := NewTurnRunner(
 		s.gw,
 		s.client,
 		chatID,
 		userID,
 		sessionID,
-		text,
+		prompt,
 		s.throttleInterval,
 		s.sessionMgr,
 		s.maxMessageLength,
 	)
+	runner.SetOnQuotaExceeded(func(cbCtx context.Context, errMsg string) {
+		s.sendQuotaFallbackPrompt(WithMessageThreadID(s.serviceContext(), threadID), chatID, threadID, sessionID, prompt, errMsg)
+	})
 
 	s.wg.Add(1)
 	go func() {
 		defer func() {
-			s.releaseChat(chatID)
+			turnCancel()
+			s.releaseTurn(chatID, threadID, turnID)
 			if r := recover(); r != nil {
 				fmt.Fprintf(os.Stderr, "Recovered from panic in turn runner: %v\n", r)
 			}
 			s.wg.Done()
 		}()
-		_ = runner.Run(ctx)
+		_ = runner.Run(turnCtx)
 	}()
 }
 
-func (s *BotService) handleCommand(ctx context.Context, chatID int64, userID int64, text string) {
+func (s *BotService) handleCommand(ctx context.Context, chatID int64, userID int64, threadID int, text string) {
 	parts := strings.Fields(text)
 	cmd := strings.ToLower(parts[0])
 	if atIdx := strings.Index(cmd, "@"); atIdx != -1 {
 		cmd = cmd[:atIdx] // Strip bot username suffix if present: /start@my_bot
 	}
+	args := parts[1:]
 
 	switch cmd {
 	case "/start":
@@ -303,44 +441,106 @@ func (s *BotService) handleCommand(ctx context.Context, chatID int64, userID int
 	case "/help":
 		_, _ = s.client.SendMessage(ctx, chatID, FormatHelp())
 
+	case "/cancel", "/stop":
+		s.handleCancelCommand(ctx, chatID, threadID)
+
 	case "/reset", "/clear", "/new":
-		s.releaseChat(chatID)
-		newSessID := s.sessionMgr.ResetSession(chatID)
+		s.cancelActiveTurn(chatID, threadID)
+		newSessID := s.sessionMgr.ResetTopicSession(chatID, threadID)
+		s.ensureAutonomousConsumer(newSessID)
 		msg := fmt.Sprintf("🔄 <b>Session Reset</b>\nStarted fresh conversation session: <code>%s</code>", newSessID)
 		_, _ = s.client.SendMessage(ctx, chatID, msg)
 
 	case "/status":
-		s.handleStatusCommand(ctx, chatID)
+		s.handleStatusCommand(ctx, chatID, threadID)
+
+	case "/switch":
+		s.handleSwitchCommand(ctx, chatID, threadID, args)
+
+	case "/agents":
+		s.handleAgentsListCommand(ctx, chatID, threadID)
+
+	case "/agent":
+		s.handleAgentCommand(ctx, chatID, threadID, args)
+
+	case "/models":
+		s.handleModelsListCommand(ctx, chatID)
+
+	case "/model":
+		s.handleModelCommand(ctx, chatID, args)
+
+	case "/curiosity", "/audit":
+		s.handleCuriosityCommand(ctx, chatID, userID, threadID, args)
+
+	case "/session":
+		s.handleSessionCommand(ctx, chatID, threadID)
+
+	case "/sessions":
+		s.handleSessionsListCommand(ctx, chatID, userID, threadID)
+
+	case "/resume":
+		s.handleResumeCommand(ctx, chatID, userID, threadID, args)
+
+	case "/history":
+		s.handleHistoryCommand(ctx, chatID, threadID, args)
+
+	case "/rename":
+		s.handleRenameCommand(ctx, chatID, threadID, args)
+
+	case "/fork":
+		s.handleForkCommand(ctx, chatID, userID, threadID, args)
+
+	case "/archive":
+		s.handleArchiveCommand(ctx, chatID, threadID, args)
+
+	case "/delete":
+		s.handleDeleteCommand(ctx, chatID, threadID, args)
+
+	case "/checkpoint", "/checkpoints":
+		s.handleCheckpointCommand(ctx, chatID, threadID)
+
+	case "/daemons":
+		s.handleDaemonsListCommand(ctx, chatID)
+
+	case "/daemon":
+		s.handleDaemonCommand(ctx, chatID, args)
 
 	case "/login", "/auth":
-		s.handleLoginCommand(ctx, chatID, userID, parts[1:])
+		s.handleLoginCommand(ctx, chatID, userID, threadID, args)
 
 	case "/approve":
-		feedback := strings.Join(parts[1:], " ")
-		s.resolveHITL(ctx, chatID, true, feedback)
+		feedback := strings.Join(args, " ")
+		if !s.resolveHITL(ctx, chatID, threadID, true, feedback) {
+			_, _ = s.client.SendMessage(ctx, chatID, "ℹ️ No pending HITL approval found for this session.")
+		}
 
 	case "/deny":
-		feedback := strings.Join(parts[1:], " ")
-		s.resolveHITL(ctx, chatID, false, feedback)
+		feedback := strings.Join(args, " ")
+		if !s.resolveHITL(ctx, chatID, threadID, false, feedback) {
+			_, _ = s.client.SendMessage(ctx, chatID, "ℹ️ No pending HITL approval found for this session.")
+		}
 
 	case "/getfile", "/sendfile":
-		s.handleGetFileCommand(ctx, chatID, parts[1:])
+		s.handleGetFileCommand(ctx, chatID, args)
 
 	case "/personas":
 		s.handlePersonaCommand(ctx, chatID, nil)
 
 	case "/persona":
-		s.handlePersonaCommand(ctx, chatID, parts[1:])
+		s.handlePersonaCommand(ctx, chatID, args)
+
+	case "/voice":
+		s.handleVoiceCommand(ctx, chatID, threadID, args)
 
 	case "/restart", "/reload":
-		s.handleRestartCommand(ctx, chatID, userID, parts[1:])
+		s.handleRestartCommand(ctx, chatID, userID, threadID, args)
 
 	default:
 		_, _ = s.client.SendMessage(ctx, chatID, "❓ Unknown command. Send <b>/help</b> for available options.")
 	}
 }
 
-func (s *BotService) handleRestartCommand(ctx context.Context, chatID int64, userID int64, args []string) {
+func (s *BotService) handleRestartCommand(ctx context.Context, chatID int64, userID int64, threadID int, args []string) {
 	if len(args) > 0 {
 		lower := strings.ToLower(args[0])
 		if lower == "help" || lower == "-h" || lower == "--help" {
@@ -371,8 +571,8 @@ func (s *BotService) handleRestartCommand(ctx context.Context, chatID int64, use
 	}
 
 	// Release chat if a turn is busy
-	if s.isChatBusy(chatID) {
-		s.releaseChat(chatID)
+	if s.isTopicBusy(chatID, threadID) {
+		s.cancelActiveTurn(chatID, threadID)
 		_, _ = s.client.SendMessage(ctx, chatID, "⏳ <b>Canceling active turn and preparing server restart...</b>")
 	}
 
@@ -408,28 +608,6 @@ func (s *BotService) handleRestartCommand(ctx context.Context, chatID int64, use
 			}
 		}
 	}()
-}
-
-func (s *BotService) handleStatusCommand(ctx context.Context, chatID int64) {
-	sessionID := s.sessionMgr.GetOrCreateSession(chatID)
-	snap, err := s.gw.GetSnapshot(sessionID)
-	if err != nil {
-		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("ℹ️ Session `%s` is currently idle.", sessionID))
-		return
-	}
-
-	worker := snap.ActiveAgent
-	tool := ""
-	if snap.ActiveAction != nil {
-		tool = snap.ActiveAction.Name
-	}
-	planText := ""
-	if snap.Plan != nil {
-		planText = fmt.Sprintf("%d subtasks planned", len(snap.Plan.SubTasks))
-	}
-
-	status := FormatStatusHTML(snap.Phase, planText, worker, "", tool)
-	_, _ = s.client.SendMessage(ctx, chatID, status)
 }
 
 func (s *BotService) handlePersonaCommand(ctx context.Context, chatID int64, args []string) {
@@ -470,26 +648,103 @@ func (s *BotService) handlePersonaCommand(ctx context.Context, chatID int64, arg
 	_, _ = s.client.SendMessage(ctx, chatID, b.String())
 }
 
-func (s *BotService) checkPendingHITLTextReply(ctx context.Context, chatID int64, text string) bool {
+func (s *BotService) handleVoiceCommand(ctx context.Context, chatID int64, threadID int, args []string) {
+	rawArg := strings.Join(args, " ")
+	action, engine, err := gateway.ParseVoiceCommand(rawArg)
+	if err != nil {
+		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("⚠️ %s", html.EscapeString(err.Error())))
+		return
+	}
+
+	switch action {
+	case "on":
+		s.sessionMgr.SetVoiceEnabled(chatID, threadID, true)
+	case "off":
+		s.sessionMgr.SetVoiceEnabled(chatID, threadID, false)
+	case "toggle":
+		s.sessionMgr.SetVoiceEnabled(chatID, threadID, !s.sessionMgr.IsVoiceEnabled(chatID, threadID))
+	case "engine":
+		if s.gw == nil {
+			_, _ = s.client.SendMessage(ctx, chatID, "⚠️ <b>Error:</b> Gateway not attached.")
+			return
+		}
+		if _, updErr := s.gw.UpdateSpeechConfig(gateway.SpeechConfigUpdate{Engine: &engine}); updErr != nil {
+			_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("⚠️ <b>Failed to update speech engine:</b> %s", html.EscapeString(updErr.Error())))
+			return
+		}
+		s.sessionMgr.SetVoiceEnabled(chatID, threadID, true)
+	}
+
+	enabled := s.sessionMgr.IsVoiceEnabled(chatID, threadID)
+	statusText := "OFF"
+	if enabled {
+		statusText = "ON (voice-note replies enabled)"
+	}
+	cfgLine := ""
+	if s.gw != nil {
+		if cfg, cfgErr := s.gw.GetSpeechConfig(); cfgErr == nil {
+			voice := cfg.VoiceKokoro
+			if cfg.Engine == "piper" {
+				voice = cfg.VoicePiper
+			}
+			cfgLine = fmt.Sprintf("\n<i>Engine:</i> <code>%s</code> · <i>Voice:</i> <code>%s</code> · <i>Speed:</i> <code>%.1fx</code>",
+				html.EscapeString(cfg.Engine), html.EscapeString(voice), cfg.Speed)
+		}
+	}
+	_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("🔊 <b>Voice Replies:</b> <code>%s</code>%s", statusText, cfgLine))
+}
+
+func (s *BotService) checkPendingHITLTextReply(ctx context.Context, chatID int64, threadID int, text string) bool {
 	lower := strings.ToLower(text)
 	if lower == "approve" || lower == "yes" {
-		return s.resolveHITL(ctx, chatID, true, "")
+		return s.resolveHITL(ctx, chatID, threadID, true, "")
 	}
 	if lower == "deny" || lower == "no" {
-		return s.resolveHITL(ctx, chatID, false, "")
+		return s.resolveHITL(ctx, chatID, threadID, false, "")
 	}
 	return false
 }
 
-func (s *BotService) resolveHITL(ctx context.Context, chatID int64, approved bool, feedback string) bool {
+func (s *BotService) resolveHITL(ctx context.Context, chatID int64, threadID int, approved bool, feedback string) bool {
+	sessionID := s.sessionMgr.GetOrCreateTopicSession(chatID, threadID)
 	reqID, ok := s.sessionMgr.GetPendingHITL(chatID)
+	isOfflineCheckpoint := false
+
+	if s.gw != nil && sessionID != "" {
+		if cps, cpErr := s.gw.GetPendingCheckpoints(ctx, sessionID); cpErr == nil && len(cps) > 0 {
+			var matched *gateway.PendingCheckpointInfo
+			if ok && reqID != "" {
+				for i := range cps {
+					if cps[i].RequestID == reqID {
+						matched = &cps[i]
+						break
+					}
+				}
+			}
+			if matched == nil {
+				matched = &cps[0]
+				reqID = matched.RequestID
+				ok = true
+			}
+			if !matched.IsLiveInMemory {
+				isOfflineCheckpoint = true
+			}
+		}
+	}
+
 	if !ok || reqID == "" {
 		return false
 	}
 
 	s.sessionMgr.ClearPendingHITL(chatID)
+
+	if isOfflineCheckpoint {
+		return s.resumeOfflineCheckpointAsync(ctx, chatID, threadID, sessionID, reqID, approved, feedback)
+	}
+
 	err := s.gw.RespondHITL(ctx, gateway.HITLResponse{
 		RequestID:    reqID,
+		SessionID:    sessionID,
 		Approved:     approved,
 		UserFeedback: feedback,
 		RespondedAt:  time.Now().UTC(),
@@ -508,6 +763,64 @@ func (s *BotService) resolveHITL(ctx context.Context, chatID int64, approved boo
 	return true
 }
 
+func (s *BotService) resumeOfflineCheckpointAsync(ctx context.Context, chatID int64, threadID int, sessionID, reqID string, approved bool, feedback string) bool {
+	if !approved {
+		eventCh, err := s.gw.ResumeCheckpoint(ctx, reqID, false, feedback)
+		if err != nil {
+			_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("⚠️ Failed to reject checkpoint: %v", err))
+			return true
+		}
+		for range eventCh {
+		}
+		_, _ = s.client.SendMessage(ctx, chatID, "✔ Persisted HITL checkpoint *Denied* and cancelled.")
+		return true
+	}
+
+	resumeCtx, cancel := context.WithCancel(WithMessageThreadID(s.serviceContext(), threadID))
+	turnID, acquired := s.tryAcquireTurn(chatID, threadID, cancel)
+	if !acquired {
+		cancel()
+		_, _ = s.client.SendMessage(ctx, chatID, "⏳ Another turn is already active in this chat.")
+		return true
+	}
+
+	eventCh, err := s.gw.ResumeCheckpoint(resumeCtx, reqID, true, feedback)
+	if err != nil {
+		cancel()
+		s.releaseTurn(chatID, threadID, turnID)
+		_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("⚠️ Failed to resume checkpoint: %v", err))
+		return true
+	}
+
+	_, _ = s.client.SendMessage(ctx, chatID, fmt.Sprintf("▶ <b>Resuming persisted checkpoint</b> <code>%s</code>...", html.EscapeString(reqID)))
+
+	runner := NewTurnRunner(
+		s.gw,
+		s.client,
+		chatID,
+		0,
+		sessionID,
+		"",
+		s.throttleInterval,
+		s.sessionMgr,
+		s.maxMessageLength,
+	)
+
+	s.wg.Add(1)
+	go func() {
+		defer func() {
+			cancel()
+			s.releaseTurn(chatID, threadID, turnID)
+			if r := recover(); r != nil {
+				fmt.Fprintf(os.Stderr, "Recovered from panic in checkpoint resume: %v\n", r)
+			}
+			s.wg.Done()
+		}()
+		runner.ConsumeEvents(resumeCtx, eventCh)
+	}()
+	return true
+}
+
 func (s *BotService) handleCallbackQuery(ctx context.Context, cb *CallbackQuery) {
 	if cb == nil || cb.From == nil {
 		return
@@ -519,19 +832,66 @@ func (s *BotService) handleCallbackQuery(ctx context.Context, cb *CallbackQuery)
 		return
 	}
 
+	cbCtx := ctx
+	if cb.Message != nil && cb.Message.MessageThreadID > 0 {
+		cbCtx = WithMessageThreadID(ctx, cb.Message.MessageThreadID)
+	}
+
 	data := cb.Data
 	if strings.HasPrefix(data, "hitl:approve:") {
 		reqID := strings.TrimPrefix(data, "hitl:approve:")
-		s.processCallbackHITL(ctx, cb, reqID, true)
+		s.processCallbackHITL(cbCtx, cb, reqID, true)
 	} else if strings.HasPrefix(data, "hitl:deny:") {
 		reqID := strings.TrimPrefix(data, "hitl:deny:")
-		s.processCallbackHITL(ctx, cb, reqID, false)
+		s.processCallbackHITL(cbCtx, cb, reqID, false)
+	} else if strings.HasPrefix(data, "quota:") {
+		s.handleQuotaCallback(cbCtx, cb, data)
 	}
 }
 
 func (s *BotService) processCallbackHITL(ctx context.Context, cb *CallbackQuery, reqID string, approved bool) {
+	var chatID int64
+	var threadID int
+	if cb.Message != nil && cb.Message.Chat != nil {
+		chatID = cb.Message.Chat.ID
+		threadID = cb.Message.MessageThreadID
+	}
+
+	sessionID := ""
+	if chatID != 0 {
+		sessionID = s.sessionMgr.GetOrCreateTopicSession(chatID, threadID)
+	}
+
+	// Check if this checkpoint is an offline persisted checkpoint (e.g. after server restart)
+	isOffline := false
+	if s.gw != nil && sessionID != "" {
+		if cps, cpErr := s.gw.GetPendingCheckpoints(ctx, sessionID); cpErr == nil {
+			for _, cp := range cps {
+				if cp.RequestID == reqID && !cp.IsLiveInMemory {
+					isOffline = true
+					break
+				}
+			}
+		}
+	}
+
+	if isOffline && chatID != 0 {
+		verdict := "Approved"
+		if !approved {
+			verdict = "Denied"
+		}
+		_ = s.client.AnswerCallbackQuery(ctx, cb.ID, fmt.Sprintf("Action %s", verdict))
+		s.sessionMgr.ClearPendingHITL(chatID)
+		if cb.Message != nil {
+			_ = s.client.EditMessageText(ctx, chatID, cb.Message.MessageID, fmt.Sprintf("✔ Decision recorded: *%s*", verdict))
+		}
+		s.resumeOfflineCheckpointAsync(ctx, chatID, threadID, sessionID, reqID, approved, "")
+		return
+	}
+
 	err := s.gw.RespondHITL(ctx, gateway.HITLResponse{
 		RequestID:   reqID,
+		SessionID:   sessionID,
 		Approved:    approved,
 		RespondedAt: time.Now().UTC(),
 	})
@@ -628,7 +988,7 @@ Files and directories are uploaded directly to this chat with delivery confirmat
 	}()
 }
 
-func (s *BotService) handleLoginCommand(ctx context.Context, chatID int64, userID int64, args []string) {
+func (s *BotService) handleLoginCommand(ctx context.Context, chatID int64, userID int64, threadID int, args []string) {
 	account := "auto"
 	forceVerify := false
 	for _, arg := range args {
@@ -646,17 +1006,21 @@ func (s *BotService) handleLoginCommand(ctx context.Context, chatID int64, userI
 		}
 	}
 
-	if !s.tryAcquireChat(chatID) {
+	loginCtx, loginCancel := context.WithCancel(WithMessageThreadID(ctx, threadID))
+	turnID, acquired := s.tryAcquireTurn(chatID, threadID, loginCancel)
+	if !acquired {
+		loginCancel()
 		_, _ = s.client.SendMessage(ctx, chatID, "⏳ A task is already in progress in this chat. Please wait for it to complete or use */reset*.")
 		return
 	}
 
-	sessionID := s.sessionMgr.GetOrCreateSession(chatID)
+	sessionID := s.sessionMgr.GetOrCreateTopicSession(chatID, threadID)
 
 	s.wg.Add(1)
 	go func() {
 		defer func() {
-			s.releaseChat(chatID)
+			loginCancel()
+			s.releaseTurn(chatID, threadID, turnID)
 			if r := recover(); r != nil {
 				fmt.Fprintf(os.Stderr, "Recovered from panic in login command: %v\n", r)
 			}
@@ -668,7 +1032,7 @@ func (s *BotService) handleLoginCommand(ctx context.Context, chatID int64, userI
 		defer workspace.UnregisterSessionAuthHandler(sessionID)
 
 		tool := workspace.NewGoogleAuthLoginTool(s.configDir)
-		execCtx := tools.WithExecutionContext(ctx, tools.ExecutionContext{
+		execCtx := tools.WithExecutionContext(loginCtx, tools.ExecutionContext{
 			SessionID: sessionID,
 			TurnID:    fmt.Sprintf("login_%d", time.Now().Unix()),
 			CallID:    "call_login",
@@ -687,7 +1051,7 @@ func (s *BotService) handleLoginCommand(ctx context.Context, chatID int64, userI
 			} else if res != nil && res.Stderr != "" {
 				errMsg = res.Stderr
 			}
-			_ = authHandler.OnAuthFailed(ctx, account, fmt.Errorf("%s", errMsg))
+			_ = authHandler.OnAuthFailed(loginCtx, account, fmt.Errorf("%s", errMsg))
 		} else if res != nil && strings.Contains(res.Stdout, "already verified") {
 			forceCmd := "/login force"
 			if account != "" && account != "auto" {
@@ -697,13 +1061,17 @@ func (s *BotService) handleLoginCommand(ctx context.Context, chatID int64, userI
 				"Account <code>%s</code> is already authenticated and active.\n"+
 				"<i>Use <code>%s</code> to force re-authentication.</i>",
 				html.EscapeString(account), html.EscapeString(forceCmd))
-			_, _ = s.client.SendMessage(ctx, chatID, msg)
+			_, _ = s.client.SendMessage(loginCtx, chatID, msg)
 		}
 	}()
 }
 
 func (s *BotService) checkPendingOAuthCallback(ctx context.Context, chatID int64, text string) bool {
-	sessionID := s.sessionMgr.GetOrCreateSession(chatID)
+	return s.checkPendingOAuthCallbackTopic(ctx, chatID, 0, text)
+}
+
+func (s *BotService) checkPendingOAuthCallbackTopic(ctx context.Context, chatID int64, threadID int, text string) bool {
+	sessionID := s.sessionMgr.GetOrCreateTopicSession(chatID, threadID)
 	pending, hasPending := workspace.GetPendingAuth(sessionID)
 	if !hasPending {
 		return false
