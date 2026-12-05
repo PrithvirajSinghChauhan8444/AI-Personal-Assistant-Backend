@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Calendar as CalendarIcon,
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
+  MapPin,
   Plus,
   Search,
   Trash2,
@@ -15,111 +16,113 @@ import type { CalendarColorName, ScheduleEvent } from '../../types/memory';
 
 type CalendarFilterTab = 'all' | 'events' | 'meetings' | 'tasks';
 type CalendarViewMode = 'day' | 'week' | 'month';
-
-interface WeekDayColumn {
-  key: string;
-  shortName: string;
-  dateNum: number;
-  isToday?: boolean;
-}
-
-const WEEK_COLUMNS: WeekDayColumn[] = [
-  { key: 'mon', shortName: 'MON', dateNum: 1 },
-  { key: 'tue', shortName: 'TUE', dateNum: 2 },
-  { key: 'wed', shortName: 'WED', dateNum: 3 },
-  { key: 'thu', shortName: 'THU', dateNum: 4 },
-  { key: 'fri', shortName: 'FRI', dateNum: 5 },
-  { key: 'sat', shortName: 'SAT', dateNum: 6, isToday: true },
-  { key: 'sun', shortName: 'SUN', dateNum: 7 },
-];
-
-const HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
-const HOUR_HEIGHT = 48; // px per hour row — compact 480px grid for 8 AM–5 PM
+type EventTone = 'mint' | 'sky' | 'indigo' | 'amber' | 'rose';
 
 interface PositionedEvent {
   id: string;
   title: string;
   timeRange: string;
-  dayKey: string;
-  startHour: number; // decimal hour e.g. 9.5
+  dateNum: number;
+  startHour: number;
   durationHours: number;
   category: 'events' | 'meetings' | 'tasks';
-  tone: 'indigo' | 'sky' | 'mint' | 'amber';
+  tone: EventTone;
   location?: string;
   isUserEvent?: boolean;
 }
 
+interface DayCell {
+  num: number;
+  weekdayShort: string;
+  inMonth: boolean;
+  isToday: boolean;
+  isSelected: boolean;
+  events: PositionedEvent[];
+}
+
+const TODAY_DATE = 6; // Mock calendar treats Saturday, Dec 6 as today
+const DAYS_IN_MONTH = 31;
+const HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+const HOUR_HEIGHT = 44;
+const FIRST_HOUR = HOURS[0];
+
+const WEEKDAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const WEEKDAY_LONG = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
+
+const DAY_KEY_TO_DATE: Record<string, number> = {
+  mon: 1,
+  tue: 2,
+  wed: 3,
+  thu: 4,
+  fri: 5,
+  sat: 6,
+  sun: 7,
+};
+
 const TONE_STYLES: Record<
-  PositionedEvent['tone'],
-  { card: string; header: string; title: string; time: string }
+  EventTone,
+  { surface: string; dot: string; ink: string }
 > = {
-  indigo: {
-    card: 'bg-[#F0F5F0]',
-    header: 'bg-[#E3EFE4] text-[#1E3B2B]',
-    title: 'text-[#18231C]',
-    time: 'text-[#2F5E44]',
+  mint: {
+    surface: 'bg-[#EAF2E6] hover:bg-[#E2EDDD]',
+    dot: 'bg-[#4F7A5B]',
+    ink: 'text-[#24422F]',
   },
   sky: {
-    card: 'bg-[#EFF6F3]',
-    header: 'bg-[#DFEDE7] text-[#1A4235]',
-    title: 'text-[#153229]',
-    time: 'text-[#2D6652]',
+    surface: 'bg-[#E9F1EF] hover:bg-[#E1ECE9]',
+    dot: 'bg-[#4F7C71]',
+    ink: 'text-[#23423C]',
   },
-  mint: {
-    card: 'bg-[#F2F7F2]',
-    header: 'bg-[#E2EFE2] text-[#1E4D33]',
-    title: 'text-[#18231C]',
-    time: 'text-[#2F5E44]',
+  indigo: {
+    surface: 'bg-[#EFEDF7] hover:bg-[#E7E4F2]',
+    dot: 'bg-[#6D63A8]',
+    ink: 'text-[#3F3A5C]',
   },
   amber: {
-    card: 'bg-[#FAF4E8]',
-    header: 'bg-[#F3E7D0] text-[#78501A]',
-    title: 'text-[#4A3212]',
-    time: 'text-[#8B5E24]',
+    surface: 'bg-[#F7F0E1] hover:bg-[#F2E8D3]',
+    dot: 'bg-[#B98535]',
+    ink: 'text-[#6B4E1F]',
+  },
+  rose: {
+    surface: 'bg-[#F9ECEA] hover:bg-[#F4E2DF]',
+    dot: 'bg-[#B8605A]',
+    ink: 'text-[#7C3A34]',
   },
 };
 
-function formatHourLabel(hour: number): string {
-  if (hour === 12) return '12 PM';
-  if (hour > 12) return `${hour - 12} PM`;
-  return `${hour} AM`;
-}
+const FILTER_TABS: { id: CalendarFilterTab; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'events', label: 'Events' },
+  { id: 'meetings', label: 'Meetings' },
+  { id: 'tasks', label: 'Tasks' },
+];
 
-function parseStartHour(timeRange: string): number {
-  const match = timeRange.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i);
-  if (!match) return 9;
-  let hr = parseInt(match[1], 10);
-  const min = match[2] ? parseInt(match[2], 10) : 0;
-  const period = match[3].toUpperCase();
-  if (period === 'PM' && hr !== 12) hr += 12;
-  if (period === 'AM' && hr === 12) hr = 0;
-  return Math.max(8, Math.min(16.75, hr + min / 60));
-}
-
-function mapDayLabelToKey(dayLabel: string): string {
-  const lower = dayLabel.toLowerCase();
-  if (lower.includes('mon')) return 'mon';
-  if (lower.includes('tue') || lower.includes('dec 2')) return 'tue';
-  if (lower.includes('wed')) return 'wed';
-  if (lower.includes('thu')) return 'thu';
-  if (lower.includes('fri')) return 'fri';
-  if (lower.includes('sun')) return 'sun';
-  return 'sat'; // Today (Sat Dec 6 / Dec 5)
-}
-
-function mapColorToTone(color?: CalendarColorName): PositionedEvent['tone'] {
-  if (color === 'green') return 'mint';
-  if (color === 'blue') return 'sky';
-  if (color === 'orange' || color === 'red') return 'amber';
-  return 'indigo';
-}
+const COLOR_SWATCHES: {
+  id: CalendarColorName;
+  label: string;
+  className: string;
+}[] = [
+  { id: 'green', label: 'Sage', className: 'bg-[#5C8466]' },
+  { id: 'blue', label: 'Teal', className: 'bg-[#5E8A80]' },
+  { id: 'purple', label: 'Iris', className: 'bg-[#7A74A8]' },
+  { id: 'orange', label: 'Amber', className: 'bg-[#C28A3C]' },
+  { id: 'red', label: 'Rose', className: 'bg-[#B8605A]' },
+];
 
 const REFERENCE_WEEK_EVENTS: PositionedEvent[] = [
   {
     id: 'ref-1',
     title: 'Weekly Priority Planning',
     timeRange: '8 AM – 9 AM',
-    dayKey: 'mon',
+    dateNum: 1,
     startHour: 8,
     durationHours: 1,
     category: 'tasks',
@@ -129,7 +132,7 @@ const REFERENCE_WEEK_EVENTS: PositionedEvent[] = [
     id: 'ref-2',
     title: 'Design & Architecture Sync',
     timeRange: '9 AM – 10:30 AM',
-    dayKey: 'mon',
+    dateNum: 1,
     startHour: 9,
     durationHours: 1.5,
     category: 'meetings',
@@ -137,29 +140,29 @@ const REFERENCE_WEEK_EVENTS: PositionedEvent[] = [
   },
   {
     id: 'ref-3',
-    title: 'Team Stand-up Meeting',
-    timeRange: '8:30 AM – 9:30 AM',
-    dayKey: 'fri',
-    startHour: 8.5,
-    durationHours: 1,
-    category: 'meetings',
-    tone: 'sky',
-  },
-  {
-    id: 'ref-4',
     title: 'CS 402 Project Review',
     timeRange: '10 AM – 11 AM',
-    dayKey: 'wed',
+    dateNum: 3,
     startHour: 10,
     durationHours: 1,
     category: 'meetings',
     tone: 'indigo',
   },
   {
+    id: 'ref-4',
+    title: 'Lunch & Errands Walk',
+    timeRange: '12 PM – 1 PM',
+    dateNum: 3,
+    startHour: 12,
+    durationHours: 1,
+    category: 'events',
+    tone: 'mint',
+  },
+  {
     id: 'ref-5',
     title: 'Deep Focus: Thesis & Docs',
     timeRange: '9 AM – 10 AM',
-    dayKey: 'thu',
+    dateNum: 4,
     startHour: 9,
     durationHours: 1,
     category: 'events',
@@ -167,19 +170,19 @@ const REFERENCE_WEEK_EVENTS: PositionedEvent[] = [
   },
   {
     id: 'ref-6',
-    title: 'Lunch & Errands Walk',
-    timeRange: '12 PM – 1 PM',
-    dayKey: 'wed',
-    startHour: 12,
+    title: 'Team Stand-up Meeting',
+    timeRange: '8:30 AM – 9:30 AM',
+    dateNum: 5,
+    startHour: 8.5,
     durationHours: 1,
-    category: 'events',
-    tone: 'mint',
+    category: 'meetings',
+    tone: 'sky',
   },
   {
     id: 'ref-7',
     title: 'Industry Webinar / Workshop',
     timeRange: '1 PM – 2 PM',
-    dayKey: 'fri',
+    dateNum: 5,
     startHour: 13,
     durationHours: 1,
     category: 'events',
@@ -189,13 +192,91 @@ const REFERENCE_WEEK_EVENTS: PositionedEvent[] = [
     id: 'ref-8',
     title: 'Weekly Review & Groceries',
     timeRange: '10 AM – 11 AM',
-    dayKey: 'sun',
+    dateNum: 7,
     startHour: 10,
     durationHours: 1,
     category: 'tasks',
     tone: 'mint',
   },
 ];
+
+function formatHourLabel(hour: number): string {
+  if (hour === 12) return '12 PM';
+  if (hour > 12) return `${hour - 12} PM`;
+  return `${hour} AM`;
+}
+
+function clampDay(day: number): number {
+  return Math.max(1, Math.min(DAYS_IN_MONTH, day));
+}
+
+function parseClockTime(value: string): number | null {
+  const match = value.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i);
+  if (!match) return null;
+  let hr = parseInt(match[1], 10);
+  const min = match[2] ? parseInt(match[2], 10) : 0;
+  const period = match[3].toUpperCase();
+  if (period === 'PM' && hr !== 12) hr += 12;
+  if (period === 'AM' && hr === 12) hr = 0;
+  return hr + min / 60;
+}
+
+function parseStartHour(timeRange: string): number {
+  const parsed = parseClockTime(splitTimeRange(timeRange)[0]);
+  if (parsed == null) return 9;
+  return Math.max(FIRST_HOUR, Math.min(FIRST_HOUR + 8.75, parsed));
+}
+
+function parseDurationHours(timeRange: string): number {
+  const [startLabel, endLabel] = splitTimeRange(timeRange);
+  const start = parseClockTime(startLabel);
+  const end = parseClockTime(endLabel);
+  if (start == null || end == null) return 1;
+  let duration = end - start;
+  if (duration <= 0) duration += 24;
+  return Math.max(0.25, Math.min(6, duration));
+}
+
+function resolveEventDate(dayLabel: string): number {
+  const lower = dayLabel.toLowerCase();
+  if (lower.includes('tomorrow')) return clampDay(TODAY_DATE + 1);
+  if (lower.includes('today')) return TODAY_DATE;
+
+  const explicit = lower.match(/dec[a-z]*\s*(\d{1,2})/);
+  if (explicit) return clampDay(parseInt(explicit[1], 10));
+
+  const bareNumber = lower.match(/\b(\d{1,2})\b/);
+  if (bareNumber) return clampDay(parseInt(bareNumber[1], 10));
+
+  const isNext = lower.includes('next');
+  const key = Object.keys(DAY_KEY_TO_DATE).find((dayKey) =>
+    lower.includes(dayKey)
+  );
+  if (key) return clampDay(DAY_KEY_TO_DATE[key] + (isNext ? 7 : 0));
+
+  return TODAY_DATE;
+}
+
+function mapColorToTone(color?: CalendarColorName): EventTone {
+  if (color === 'green') return 'mint';
+  if (color === 'blue') return 'sky';
+  if (color === 'purple') return 'indigo';
+  if (color === 'red') return 'rose';
+  return 'amber';
+}
+
+function splitTimeRange(timeRange: string): [string, string] {
+  const parts = timeRange.split('–').map((part) => part.trim());
+  return [parts[0] ?? timeRange, parts[1] ?? ''];
+}
+
+function compactStartTime(timeRange: string): string {
+  return splitTimeRange(timeRange)[0].replace(':00', '');
+}
+
+function eventWord(count: number): string {
+  return count === 1 ? 'event' : 'events';
+}
 
 export const DailyCalendarPanel: React.FC = () => {
   const { scheduleEvents, addScheduleEvent, deleteScheduleEvent } = useWorkspace();
@@ -204,25 +285,32 @@ export const DailyCalendarPanel: React.FC = () => {
   const [viewMode, setViewMode] = useState<CalendarViewMode>('week');
   const [searchQuery, setSearchQuery] = useState('');
   const [showAdd, setShowAdd] = useState(false);
+  const [selectedDay, setSelectedDay] = useState(TODAY_DATE);
+  const [revealHour, setRevealHour] = useState<number | null>(null);
+  const weekScrollRef = useRef<HTMLDivElement | null>(null);
 
   const [title, setTitle] = useState('');
   const [dayLabel, setDayLabel] = useState('Today');
   const [timeRange, setTimeRange] = useState('03:00 PM – 04:00 PM');
-  const [color, setColor] = useState<CalendarColorName>('purple');
+  const [color, setColor] = useState<CalendarColorName>('green');
 
   const allEvents = useMemo<PositionedEvent[]>(() => {
-    const userPositioned: PositionedEvent[] = scheduleEvents.map((ev: ScheduleEvent) => ({
-      id: ev.id,
-      title: ev.title,
-      timeRange: ev.timeRange,
-      dayKey: mapDayLabelToKey(ev.dayLabel),
-      startHour: parseStartHour(ev.timeRange),
-      durationHours: 1,
-      category: ev.location?.toLowerCase().includes('meet') ? 'meetings' : 'events',
-      tone: mapColorToTone(ev.color),
-      location: ev.location,
-      isUserEvent: true,
-    }));
+    const userPositioned: PositionedEvent[] = scheduleEvents.map(
+      (ev: ScheduleEvent) => ({
+        id: ev.id,
+        title: ev.title,
+        timeRange: ev.timeRange,
+        dateNum: resolveEventDate(ev.dayLabel),
+        startHour: parseStartHour(ev.timeRange),
+        durationHours: parseDurationHours(ev.timeRange),
+        category: ev.location?.toLowerCase().includes('meet')
+          ? 'meetings'
+          : 'events',
+        tone: mapColorToTone(ev.color),
+        location: ev.location,
+        isUserEvent: true,
+      })
+    );
 
     return [...userPositioned, ...REFERENCE_WEEK_EVENTS];
   }, [scheduleEvents]);
@@ -241,9 +329,93 @@ export const DailyCalendarPanel: React.FC = () => {
     });
   }, [allEvents, filterTab, searchQuery]);
 
+  const weekStart = Math.floor((selectedDay - 1) / 7) * 7 + 1;
+  const weekEnd = Math.min(weekStart + 6, DAYS_IN_MONTH);
+  const weekEvents = filteredEvents.filter(
+    (ev) => ev.dateNum >= weekStart && ev.dateNum <= weekEnd
+  );
+  const dayEvents = filteredEvents
+    .filter((ev) => ev.dateNum === selectedDay)
+    .sort((a, b) => a.startHour - b.startHour);
+  const monthEvents = filteredEvents.filter(
+    (ev) => ev.dateNum <= DAYS_IN_MONTH
+  );
+
+  const weekDays: DayCell[] = Array.from({ length: 7 }, (_, idx) => {
+    const num = weekStart + idx;
+    const inMonth = num <= DAYS_IN_MONTH;
+    return {
+      num,
+      weekdayShort: WEEKDAY_SHORT[idx],
+      inMonth,
+      isToday: inMonth && num === TODAY_DATE,
+      isSelected: inMonth && num === selectedDay,
+      events: inMonth
+        ? filteredEvents.filter((ev) => ev.dateNum === num)
+        : [],
+    };
+  });
+
+  const isSelectedToday = selectedDay === TODAY_DATE;
+  const selectedDayLabel = `${WEEKDAY_LONG[(selectedDay - 1) % 7]}, December ${selectedDay}`;
+
+  const summary =
+    viewMode === 'day'
+      ? `${isSelectedToday ? 'Today · ' : ''}${dayEvents.length} ${eventWord(
+          dayEvents.length
+        )}`
+      : viewMode === 'month'
+      ? `December · ${monthEvents.length} ${eventWord(monthEvents.length)}`
+      : `Dec ${weekStart} – ${weekEnd} · ${weekEvents.length} ${eventWord(
+          weekEvents.length
+        )}`;
+
+  const visibleCount =
+    viewMode === 'day'
+      ? dayEvents.length
+      : viewMode === 'month'
+      ? monthEvents.length
+      : weekEvents.length;
+  const compactSummary = `${
+    viewMode === 'day' && isSelectedToday ? 'Today · ' : ''
+  }${visibleCount} ${eventWord(visibleCount)}`;
+
+  const canGoPrev =
+    viewMode === 'day' ? selectedDay > 1 : weekStart > 1;
+  const canGoNext =
+    viewMode === 'day' ? selectedDay < DAYS_IN_MONTH : weekStart < 29;
+
+  const stepBack = () => {
+    setSelectedDay((prev) =>
+      clampDay(viewMode === 'day' ? prev - 1 : prev - 7)
+    );
+  };
+
+  const stepForward = () => {
+    setSelectedDay((prev) =>
+      clampDay(viewMode === 'day' ? prev + 1 : prev + 7)
+    );
+  };
+
+  const goToday = () => setSelectedDay(TODAY_DATE);
+
+  const openAddForm = () => {
+    setDayLabel(selectedDay === TODAY_DATE ? 'Today' : `Dec ${selectedDay}`);
+    setShowAdd(true);
+  };
+
+  const handleToggleAdd = () => {
+    if (showAdd) {
+      setShowAdd(false);
+    } else {
+      openAddForm();
+    }
+  };
+
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+    const targetDate = resolveEventDate(dayLabel);
     addScheduleEvent({
       title,
       dayLabel,
@@ -251,363 +423,675 @@ export const DailyCalendarPanel: React.FC = () => {
       calendarName: 'Personal Schedule',
       color,
     });
+    setSelectedDay(targetDate);
+    setRevealHour(parseStartHour(timeRange));
     setTitle('');
     setShowAdd(false);
   };
 
-  return (
-    <Card padding="none" className="flex flex-col overflow-hidden bg-white">
-      {/* Top Header: Title + Filter Tabs + Search + New */}
-      <div className="px-4 pt-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-baseline gap-2.5">
-            <h2 className="text-sm font-bold tracking-tight text-[#18231C]">
-              Calendar
-            </h2>
-            <span className="text-[11.5px] text-[#6E7B73]">December 2026</span>
-          </div>
+  useEffect(() => {
+    if (revealHour == null) return;
+    if (viewMode !== 'week') {
+      setRevealHour(null);
+      return;
+    }
+    const scroller = weekScrollRef.current;
+    if (!scroller) return;
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#6B728E]"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search..."
-                aria-label="Search calendar events"
-                className="h-7.5 w-32 rounded-lg border border-[#E1E4F2] bg-[#F7F8FC] pr-2 pl-7.5 text-xs text-[#141829] placeholder-[#6B728E] focus:border-[#3F51B5] focus:bg-white focus:outline-none sm:w-40"
-              />
-            </div>
+    const stripHeight =
+      (scroller.querySelector('[data-week-strip]') as HTMLElement | null)
+        ?.offsetHeight ?? 0;
+    const visibleHeight = scroller.clientHeight - stripHeight;
+    const eventTop =
+      stripHeight + (revealHour - FIRST_HOUR) * HOUR_HEIGHT;
 
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => setShowAdd((prev) => !prev)}
-            >
-              {showAdd ? (
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              {showAdd ? 'Close' : 'New'}
-            </Button>
-          </div>
-        </div>
+    const alreadyVisible =
+      eventTop >= scroller.scrollTop + stripHeight &&
+      eventTop + 44 <= scroller.scrollTop + scroller.clientHeight;
 
-        {/* Filter Tabs + View Switcher in one compact bar */}
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-4">
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'events', label: 'Events' },
-                { id: 'meetings', label: 'Meetings' },
-                { id: 'tasks', label: 'Reminders' },
-              ] as const
-            ).map((tab) => {
-              const active = filterTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setFilterTab(tab.id)}
-                  className={`border-b-2 pb-2 text-xs font-semibold transition-colors cursor-pointer ${
-                    active
-                      ? 'border-[#1E3B2B] text-[#18231C]'
-                      : 'border-transparent text-[#6E7B73] hover:text-[#18231C]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
+    if (!alreadyVisible) {
+      const target = Math.max(
+        0,
+        eventTop - stripHeight - visibleHeight * 0.4
+      );
+      scroller.scrollTo({ top: target, behavior: 'smooth' });
+    }
 
-          <div className="mb-1.5 flex items-center gap-2">
-            <div className="inline-flex rounded-lg border border-[#E1E4F2] bg-[#FAFBFD] p-0.5">
-              {(['day', 'week', 'month'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setViewMode(mode)}
-                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold capitalize transition-colors cursor-pointer ${
-                    viewMode === mode
-                      ? 'bg-[#E3EFE4] text-[#1E3B2B]'
-                      : 'text-[#6E7B73] hover:text-[#18231C]'
-                  }`}
-                >
-                  {mode}
-                </button>
-              ))}
-            </div>
+    setRevealHour(null);
+  }, [revealHour, viewMode]);
 
-            <div className="hidden items-center gap-1 rounded-lg border border-[#E1E4F2] bg-white px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#4A5068] sm:inline-flex">
-              <ChevronLeft className="h-3 w-3 text-[#6B728E]" aria-hidden="true" />
-              <CalendarIcon className="h-3 w-3 text-[#3F51B5]" aria-hidden="true" />
-              <span>Dec 1–7</span>
-              <ChevronRight className="h-3 w-3 text-[#6B728E]" aria-hidden="true" />
-            </div>
-          </div>
-        </div>
-      </div>
+  const handleMonthDayClick = (dayNum: number) => {
+    setSelectedDay(dayNum);
+    setViewMode('day');
+  };
 
-      {/* Inline Add Event Form */}
-      {showAdd && (
-        <form
-          onSubmit={handleCreate}
-          className="border-b border-[#E1E4F2] bg-[#F7F8FC] px-5 py-3.5"
+  const renderFilterChips = () => (
+    <div className="flex items-center gap-1">
+      {FILTER_TABS.map((tab) => {
+        const active = filterTab === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setFilterTab(tab.id)}
+            aria-pressed={active}
+            className={`h-6 rounded-full px-2 text-[10.5px] font-semibold transition-colors duration-150 cursor-pointer sm:px-2.5 ${
+              active
+                ? 'bg-[#E3EFE4] text-[#1E3B2B]'
+                : 'text-[#6B7A70] hover:bg-[#F1F4EE] hover:text-[#18231C]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const renderViewSwitch = () => (
+    <div className="inline-flex shrink-0 rounded-[9px] border border-[#E5E9E0] bg-[#F5F6F2] p-0.5">
+      {(['day', 'week', 'month'] as const).map((mode) => {
+        const active = viewMode === mode;
+        return (
+          <button
+            key={mode}
+            type="button"
+            onClick={() => setViewMode(mode)}
+            aria-pressed={active}
+            className={`h-6 rounded-[7px] px-2 text-[10px] font-semibold capitalize transition-all duration-150 cursor-pointer ${
+              active
+                ? 'bg-white text-[#18231C] shadow-[0_1px_3px_rgba(24,35,28,0.08)]'
+                : 'text-[#6B7A70] hover:text-[#18231C]'
+            }`}
+          >
+            {mode}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const renderWeekStrip = () => (
+    <div className="grid grid-cols-[44px_repeat(7,minmax(0,1fr))] border-y border-[#18231C]/[0.07] bg-[#FBFCF8]">
+      <div className="border-r border-[#18231C]/[0.04]" />
+      {weekDays.map((day, idx) => (
+        <button
+          key={day.num}
+          type="button"
+          disabled={!day.inMonth}
+          onClick={() => setSelectedDay(day.num)}
+          aria-label={`Select ${WEEKDAY_LONG[idx]}, December ${day.num}`}
+          aria-current={day.isToday ? 'date' : undefined}
+          className={`group flex min-w-0 flex-col items-center justify-center gap-0.5 border-r border-[#18231C]/[0.04] py-1.5 transition-colors last:border-r-0 ${
+            day.inMonth
+              ? 'cursor-pointer hover:bg-white/70'
+              : 'cursor-default opacity-40'
+          }`}
         >
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Event title (e.g., Coffee with Sam)"
-              className="h-8.5 rounded-lg border border-[#C5CAE9] bg-white px-2.5 text-xs text-[#141829] placeholder-[#6B728E] focus:border-[#3F51B5] focus:outline-none sm:col-span-2"
-            />
-            <input
-              type="text"
-              value={dayLabel}
-              onChange={(e) => setDayLabel(e.target.value)}
-              placeholder="Day (e.g., Today, Mon, Wed)"
-              aria-label="Event day"
-              className="h-8.5 rounded-lg border border-[#C5CAE9] bg-white px-2.5 text-xs text-[#141829] focus:border-[#3F51B5] focus:outline-none"
-            />
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={timeRange}
-                onChange={(e) => setTimeRange(e.target.value)}
-                placeholder="Time window"
-                aria-label="Event time"
-                className="h-8.5 min-w-0 flex-1 rounded-lg border border-[#C5CAE9] bg-white px-2.5 text-xs text-[#141829] focus:border-[#3F51B5] focus:outline-none"
+          <span className="text-[8.5px] font-semibold uppercase tracking-[0.08em] text-[#6B7A70]">
+            {day.weekdayShort}
+          </span>
+          <span
+            className={`flex h-7 w-7 items-center justify-center rounded-full text-[12px] font-semibold tabular-nums transition-colors ${
+              day.isToday
+                ? 'bg-[#1E3B2B] text-white shadow-[0_2px_6px_rgba(30,59,43,0.25)]'
+                : day.isSelected
+                ? 'bg-[#E3EFE4] text-[#1E3B2B]'
+                : 'text-[#18231C] group-hover:bg-white'
+            }`}
+          >
+            {day.num}
+          </span>
+          <span className="flex h-1.5 items-center justify-center gap-0.5">
+            {day.events.slice(0, 3).map((ev) => (
+              <span
+                key={ev.id}
+                className={`h-1 w-1 rounded-full ${TONE_STYLES[ev.tone].dot}`}
               />
-              <select
-                value={color}
-                onChange={(e) => setColor(e.target.value as CalendarColorName)}
-                aria-label="Event color"
-                className="h-8.5 rounded-lg border border-[#C5CAE9] bg-white px-2 text-xs text-[#141829] focus:border-[#3F51B5] focus:outline-none"
+            ))}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+
+  const renderWeekGrid = () => (
+    <div
+      ref={weekScrollRef}
+      className="me2-scroll h-[350px] overflow-auto xl:h-[394px]"
+      data-calendar-scroll
+    >
+      <div className="min-w-[460px]">
+        <div className="sticky top-0 z-30" data-week-strip>
+          {renderWeekStrip()}
+        </div>
+        <div
+          className="relative grid grid-cols-[44px_repeat(7,minmax(0,1fr))]"
+          style={{ height: `${HOURS.length * HOUR_HEIGHT}px` }}
+        >
+          {/* Time axis */}
+          <div className="border-r border-[#F0F2EC] bg-[#FCFDFA]">
+            {HOURS.map((hr) => (
+              <div
+                key={hr}
+                className="flex items-start justify-end pr-1.5 pt-0.5 text-[9px] font-medium tabular-nums text-[#6B7A70]"
+                style={{ height: `${HOUR_HEIGHT}px` }}
               >
-                <option value="purple">Indigo</option>
-                <option value="blue">Sky</option>
-                <option value="green">Mint</option>
-                <option value="orange">Amber</option>
-              </select>
-              <Button
-                type="submit"
-                variant="primary"
-                size="sm"
-                disabled={!title.trim()}
-              >
-                Add
-              </Button>
-            </div>
+                {formatHourLabel(hr)}
+              </div>
+            ))}
           </div>
-        </form>
-      )}
 
-      {/* Calendar Body */}
-      {viewMode === 'week' && (
-        <div className="me2-scroll h-[348px] overflow-auto">
-          <div className="min-w-[540px]">
-            {/* Day Column Headers */}
-            <div className="grid grid-cols-[52px_repeat(7,minmax(0,1fr))] border-b border-[#F5F7FA] bg-white">
-              <div className="border-r border-[#F5F7FA] py-2" />
-              {WEEK_COLUMNS.map((col) => (
-                <div
-                  key={col.key}
-                  className={`flex items-center justify-center gap-1 border-r border-[#F3F5F2] py-2 text-[10.5px] font-semibold tracking-wider last:border-r-0 ${
-                    col.isToday
-                      ? 'bg-[#F0F5F0] text-[#18231C]'
-                      : 'text-[#6E7B73]'
-                  }`}
-                >
-                  <span>{col.shortName}</span>
-                  <span
-                    className={`inline-flex h-4.5 w-4.5 items-center justify-center rounded-full tabular-nums ${
-                      col.isToday
-                        ? 'bg-[#1E3B2B] text-white'
-                        : 'text-[#18231C]'
-                    }`}
-                  >
-                    {col.dateNum}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {/* Time Grid */}
-            <div
-              className="relative grid grid-cols-[52px_repeat(7,minmax(0,1fr))]"
-              style={{ height: `${HOURS.length * HOUR_HEIGHT}px` }}
-            >
-              {/* Left Time Axis */}
-              <div className="border-r border-[#F5F7FA] bg-[#FAFBFD]">
+          {/* Day columns */}
+          {weekDays.map((day) => {
+            const isToday = day.isToday;
+            return (
+              <div
+                key={day.num}
+                className={`relative border-r border-[#F1F3ED] last:border-r-0 ${
+                  isToday ? 'bg-[#F8FAF4]' : 'bg-white'
+                }`}
+              >
                 {HOURS.map((hr) => (
                   <div
                     key={hr}
-                    className="flex items-start justify-end pr-2 pt-1 text-[10px] font-medium tabular-nums text-[#7C849B]"
+                    className="border-b border-[#F3F5EF] last:border-b-0"
                     style={{ height: `${HOUR_HEIGHT}px` }}
-                  >
-                    {formatHourLabel(hr)}
-                  </div>
+                  />
                 ))}
-              </div>
 
-              {/* 7 Day Columns */}
-              {WEEK_COLUMNS.map((col) => {
-                const dayEvents = filteredEvents.filter((ev) => ev.dayKey === col.key);
-                return (
+                {isToday && (
                   <div
-                    key={col.key}
-                    className={`relative border-r border-[#F5F7FA] last:border-r-0 ${
-                      col.isToday ? 'bg-[#F9FAFD]' : 'bg-white'
-                    }`}
+                    className="pointer-events-none absolute right-0 left-0 z-20 flex items-center"
+                    style={{
+                      top: `${(11.4 - FIRST_HOUR) * HOUR_HEIGHT}px`,
+                    }}
                   >
-                    {/* Hour grid lines */}
-                    {HOURS.map((hr) => (
-                      <div
-                        key={hr}
-                        className="border-b border-[#F6F8FB] last:border-b-0"
-                        style={{ height: `${HOUR_HEIGHT}px` }}
-                      />
-                    ))}
+                    <span className="-ml-1 h-1.5 w-1.5 rounded-full bg-[#1E3B2B]" />
+                    <div className="h-px flex-1 bg-[#1E3B2B]/35" />
+                  </div>
+                )}
 
-                    {/* Current time indicator on Today column */}
-                    {col.isToday && (
+                {day.events.map((ev) => {
+                  const topPx = (ev.startHour - FIRST_HOUR) * HOUR_HEIGHT + 2;
+                  const heightPx = Math.max(
+                    30,
+                    ev.durationHours * HOUR_HEIGHT - 4
+                  );
+                  const tone = TONE_STYLES[ev.tone];
+
+                  return (
+                    <div
+                      key={ev.id}
+                      style={{ top: `${topPx}px`, height: `${heightPx}px` }}
+                      title={ev.title}
+                      className={`group absolute right-[3px] left-[3px] z-10 flex flex-col overflow-hidden rounded-[9px] px-1.5 py-1 transition-all duration-150 hover:z-20 hover:shadow-[0_4px_12px_rgba(24,35,28,0.12)] ${tone.surface} ${tone.ink}`}
+                    >
                       <div
-                        className="pointer-events-none absolute right-0 left-0 z-10 flex items-center"
-                        style={{ top: `${(11.35 - 8) * HOUR_HEIGHT}px` }}
+                        className={`flex items-center gap-1 text-[8.5px] font-semibold leading-none ${
+                          ev.isUserEvent ? 'pr-2.5' : ''
+                        }`}
                       >
-                        <span className="-ml-1 h-2 w-2 rounded-full bg-[#1E3B2B]" />
-                        <div className="h-[1.5px] flex-1 bg-[#1E3B2B]/60" />
+                        <span
+                          className={`h-1 w-1 shrink-0 rounded-full ${tone.dot}`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate tabular-nums">
+                          {compactStartTime(ev.timeRange)}
+                        </span>
                       </div>
-                    )}
 
-                    {/* Positioned Event Blocks */}
-                    {dayEvents.map((ev) => {
-                      const topPx = (ev.startHour - 8) * HOUR_HEIGHT + 2;
-                      const heightPx = Math.max(44, ev.durationHours * HOUR_HEIGHT - 4);
-                      const tone = TONE_STYLES[ev.tone];
+                      <p
+                        className={`mt-0.5 text-[10px] font-semibold leading-[1.15] ${
+                          heightPx < 48 ? 'line-clamp-1' : 'line-clamp-2'
+                        }`}
+                      >
+                        {ev.title}
+                      </p>
 
-                      return (
-                        <div
-                          key={ev.id}
-                          style={{
-                            top: `${topPx}px`,
-                            height: `${heightPx}px`,
-                          }}
-                          className={`group absolute right-1 left-1 z-10 flex flex-col overflow-hidden rounded-xl shadow-[0_2px_6px_rgba(15,23,42,0.04)] transition-shadow hover:z-20 hover:shadow-md ${tone.card}`}
+                      {heightPx >= 64 && ev.location && (
+                        <p className="mt-0.5 truncate text-[8.5px] font-medium opacity-75">
+                          {ev.location}
+                        </p>
+                      )}
+
+                      {ev.isUserEvent && (
+                        <button
+                          type="button"
+                          onClick={() => deleteScheduleEvent(ev.id)}
+                          aria-label={`Remove ${ev.title}`}
+                          className="absolute top-0.5 right-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded-[4px] text-current opacity-0 transition-opacity hover:bg-white/70 group-hover:opacity-100 cursor-pointer"
                         >
-                          <div
-                            className={`flex shrink-0 items-center justify-between px-1.5 py-0.5 text-[9.5px] font-semibold tabular-nums leading-none ${tone.header}`}
-                          >
-                            <span className="truncate">{ev.timeRange}</span>
-                            {ev.isUserEvent && (
-                              <button
-                                type="button"
-                                onClick={() => deleteScheduleEvent(ev.id)}
-                                aria-label={`Remove ${ev.title}`}
-                                className="opacity-0 transition-opacity group-hover:opacity-100 hover:text-[#C62828] cursor-pointer"
-                              >
-                                <Trash2 className="h-2.5 w-2.5" />
-                              </button>
-                            )}
-                          </div>
-                          <div className="flex min-h-0 flex-1 items-start px-1.5 py-0.5">
-                            <div
-                              className={`line-clamp-2 text-[10.5px] font-semibold leading-[1.2] ${tone.title}`}
-                            >
-                              {ev.title}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+                          <Trash2 className="h-2.5 w-2.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
         </div>
-      )}
+      </div>
+    </div>
+  );
 
-      {viewMode === 'day' && (
-        <div className="divide-y divide-[#EEF0F7] p-4">
-          {filteredEvents
-            .filter((ev) => ev.dayKey === 'sat')
-            .map((ev) => {
-              const tone = TONE_STYLES[ev.tone];
-              return (
-                <div
-                  key={ev.id}
-                  className={`mb-2.5 flex items-center justify-between rounded-xl border p-3 ${tone.card}`}
-                >
-                  <div>
-                    <div className={`text-xs font-semibold tabular-nums ${tone.time}`}>
-                      {ev.timeRange}
-                    </div>
-                    <div className={`mt-0.5 text-sm font-semibold ${tone.title}`}>
-                      {ev.title}
-                    </div>
-                    {ev.location && (
-                      <div className="mt-0.5 text-xs text-[#4A5068]">{ev.location}</div>
-                    )}
+  const renderDayView = () => (
+    <div className="me2-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3">
+      <div className="flex items-end justify-between gap-2">
+        <div>
+          <h3 className="text-[14px] font-bold tracking-tight text-[#18231C]">
+            {selectedDayLabel}
+          </h3>
+          <p className="mt-0.5 text-[10.5px] font-medium text-[#6B7A70]">
+            {isSelectedToday ? 'Today · ' : ''}
+            {dayEvents.length} {eventWord(dayEvents.length)} scheduled
+          </p>
+        </div>
+        {isSelectedToday && (
+          <span className="rounded-full bg-[#E3EFE4] px-2 py-0.5 text-[9.5px] font-semibold text-[#1E3B2B]">
+            Today
+          </span>
+        )}
+      </div>
+
+      {dayEvents.length === 0 ? (
+        <div className="mt-3 flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-[#DDE5D7] bg-[#FAFBF7] px-4 py-7 text-center">
+          <CalendarDays
+            className="h-5 w-5 text-[#8A968D]"
+            aria-hidden="true"
+          />
+          <p className="mt-2 text-[12px] font-semibold text-[#18231C]">
+            {searchQuery.trim()
+              ? 'No events match your search'
+              : 'Nothing scheduled yet'}
+          </p>
+          <p className="mt-0.5 text-[10.5px] text-[#6B7A70]">
+            {searchQuery.trim()
+              ? 'Try another title, place, or filter.'
+              : 'Keep the day open or add a plan.'}
+          </p>
+          {!searchQuery.trim() && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="mt-3"
+              onClick={openAddForm}
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Add event
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div className="mt-3 space-y-1.5">
+          {dayEvents.map((ev) => {
+            const tone = TONE_STYLES[ev.tone];
+            const [start, end] = splitTimeRange(ev.timeRange);
+            return (
+              <div
+                key={ev.id}
+                className="grid grid-cols-[46px_1fr] items-start gap-2.5"
+              >
+                <div className="pt-1 text-right">
+                  <div className="text-[10px] font-semibold tabular-nums text-[#3C4D42]">
+                    {start}
                   </div>
+                  {end && (
+                    <div className="text-[9px] tabular-nums text-[#8A968D]">
+                      {end}
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  className={`group relative rounded-[12px] px-2.5 py-2 transition-colors ${tone.surface} ${tone.ink}`}
+                >
+                  <div className="flex items-center gap-1.5 pr-5">
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`}
+                      aria-hidden="true"
+                    />
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.04em] opacity-80">
+                      {ev.category === 'tasks'
+                        ? 'Reminder'
+                        : ev.category === 'meetings'
+                        ? 'Meeting'
+                        : 'Event'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[12px] font-semibold leading-snug">
+                    {ev.title}
+                  </p>
+                  {ev.location && (
+                    <p className="mt-1 flex items-center gap-1 text-[10px] font-medium opacity-75">
+                      <MapPin className="h-2.5 w-2.5" aria-hidden="true" />
+                      <span className="truncate">{ev.location}</span>
+                    </p>
+                  )}
+
                   {ev.isUserEvent && (
                     <button
                       type="button"
                       onClick={() => deleteScheduleEvent(ev.id)}
                       aria-label={`Remove ${ev.title}`}
-                      className="rounded-lg p-1.5 text-[#6B728E] hover:bg-white/70 hover:text-[#C62828] cursor-pointer"
+                      className="absolute top-1.5 right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-md text-current opacity-60 transition-opacity hover:bg-white/60 hover:opacity-100 cursor-pointer"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="h-3 w-3" />
                     </button>
                   )}
                 </div>
-              );
-            })}
+              </div>
+            );
+          })}
         </div>
       )}
+    </div>
+  );
 
-      {viewMode === 'month' && (
-        <div className="p-4">
-          <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold uppercase tracking-wider text-[#6B728E]">
-            {WEEK_COLUMNS.map((c) => (
-              <div key={c.key} className="py-1">
-                {c.shortName}
-              </div>
-            ))}
-          </div>
-          <div className="mt-1 grid grid-cols-7 gap-1.5">
-            {Array.from({ length: 28 }, (_, idx) => {
-              const dayNum = idx + 1;
-              const isToday = dayNum === 6;
-              const colKey = WEEK_COLUMNS[idx % 7].key;
-              const hasEvents = dayNum <= 7 && filteredEvents.some((e) => e.dayKey === colKey);
+  const renderMonthView = () => {
+    const cells = Array.from({ length: 35 }, (_, idx) => {
+      const dayNum = idx + 1;
+      const inMonth = dayNum <= DAYS_IN_MONTH;
+      return {
+        num: inMonth ? dayNum : dayNum - DAYS_IN_MONTH,
+        inMonth,
+        isToday: inMonth && dayNum === TODAY_DATE,
+        events: inMonth
+          ? filteredEvents.filter((ev) => ev.dateNum === dayNum)
+          : [],
+      };
+    });
+
+    return (
+      <div className="flex h-[350px] flex-col px-3 pt-2 pb-3 xl:h-[394px]">
+        <div className="grid shrink-0 grid-cols-7 pb-1 text-center text-[8.5px] font-semibold uppercase tracking-[0.08em] text-[#8A968D]">
+          {WEEKDAY_SHORT.map((day) => (
+            <span key={day}>{day}</span>
+          ))}
+        </div>
+
+        <div className="grid min-h-0 flex-1 auto-rows-fr grid-cols-7 gap-1">
+          {cells.map((cell, idx) => {
+            if (!cell.inMonth) {
               return (
                 <div
-                  key={dayNum}
-                  className={`flex min-h-[64px] flex-col justify-between rounded-xl border p-2 text-xs ${
-                    isToday
-                      ? 'border-[#3F51B5] bg-[#E8EAF6] font-bold text-[#1A237E]'
-                      : 'border-[#E1E4F2] bg-white text-[#141829]'
-                  }`}
+                  key={`out-${idx}`}
+                  className="min-h-[46px] rounded-[8px] px-1 py-1 opacity-35"
                 >
-                  <span className="tabular-nums">{dayNum}</span>
-                  {hasEvents && (
-                    <span className="h-1.5 w-6 rounded-full bg-[#3F51B5]" />
-                  )}
+                  <span className="flex h-4.5 w-4.5 items-center justify-center text-[10px] font-medium tabular-nums text-[#8A968D]">
+                    {cell.num}
+                  </span>
                 </div>
               );
-            })}
+            }
+
+            return (
+              <button
+                key={cell.num}
+                type="button"
+                onClick={() => handleMonthDayClick(cell.num)}
+                aria-label={`Open ${WEEKDAY_LONG[(cell.num - 1) % 7]}, December ${cell.num}`}
+                aria-current={cell.isToday ? 'date' : undefined}
+                className={`flex min-h-[46px] cursor-pointer flex-col overflow-hidden rounded-[8px] border p-1 text-left transition-colors duration-150 hover:border-[#CFDCCB] hover:bg-[#FAFBF7] ${
+                  cell.isToday
+                    ? 'border-[#BFD3BF] bg-[#F3F8EF]'
+                    : 'border-[#ECEFE7] bg-white'
+                }`}
+              >
+                <span
+                  className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold tabular-nums ${
+                    cell.isToday
+                      ? 'bg-[#1E3B2B] text-white'
+                      : 'text-[#3C4D42]'
+                  }`}
+                >
+                  {cell.num}
+                </span>
+
+                <div className="mt-0.5 min-w-0 space-y-0.5">
+                  {cell.events.slice(0, 2).map((ev) => {
+                    const tone = TONE_STYLES[ev.tone];
+                    return (
+                      <span
+                        key={ev.id}
+                        title={ev.title}
+                        className={`block truncate rounded-[4px] px-1 py-[1px] text-[7.5px] font-semibold leading-[1.35] ${tone.surface} ${tone.ink}`}
+                      >
+                        {ev.title}
+                      </span>
+                    );
+                  })}
+                  {cell.events.length > 2 && (
+                    <span className="block pl-1 text-[7.5px] font-semibold text-[#6B7A70]">
+                      +{cell.events.length - 2} more
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <Card
+      padding="none"
+      className="relative flex flex-col overflow-hidden bg-white"
+    >
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3.5 pb-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[#E7EFE4] text-[#1E3B2B] ring-1 ring-white/70">
+            <CalendarDays className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-1.5">
+              <h2 className="truncate text-[16px] font-bold tracking-tight text-[#18231C]">
+                December
+              </h2>
+              <span className="text-[10.5px] font-semibold text-[#6B7A70]">
+                2026
+              </span>
+            </div>
+            <p className="mt-0.5 truncate text-[10.5px] font-medium tabular-nums text-[#6B7A70]">
+              <span className="hidden sm:inline">{summary}</span>
+              <span className="sm:hidden">{compactSummary}</span>
+            </p>
           </div>
         </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex items-center rounded-[10px] border border-[#E2E7DD] bg-white/85 p-0.5 shadow-[0_1px_2px_rgba(24,35,28,0.03)]">
+            {viewMode !== 'month' && (
+              <button
+                type="button"
+                onClick={stepBack}
+                disabled={!canGoPrev}
+                aria-label={
+                  viewMode === 'day' ? 'Previous day' : 'Previous week'
+                }
+                className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-[#6B7A70] transition-colors hover:bg-[#F1F4EE] hover:text-[#18231C] disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={goToday}
+              className="h-6 rounded-[7px] px-2 text-[10px] font-semibold text-[#3C4D42] transition-colors hover:bg-[#F1F4EE] hover:text-[#18231C] cursor-pointer"
+            >
+              Today
+            </button>
+            {viewMode !== 'month' && (
+              <button
+                type="button"
+                onClick={stepForward}
+                disabled={!canGoNext}
+                aria-label={viewMode === 'day' ? 'Next day' : 'Next week'}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-[#6B7A70] transition-colors hover:bg-[#F1F4EE] hover:text-[#18231C] disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={handleToggleAdd}
+            aria-expanded={showAdd}
+            className="rounded-[9px]"
+          >
+            {showAdd ? (
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">
+              {showAdd ? 'Close' : 'New event'}
+            </span>
+            <span className="sm:hidden">{showAdd ? 'Close' : 'New'}</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-[#18231C]/[0.06] px-3.5 py-2">
+        {renderFilterChips()}
+
+        <div className="flex items-center gap-1.5">
+          <div className="relative hidden sm:block">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2.5 h-3 w-3 -translate-y-1/2 text-[#8A968D]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search"
+              aria-label="Search calendar events"
+              className="h-7 w-[96px] rounded-full border border-transparent bg-[#F3F5F0] pr-2.5 pl-7 text-[10.5px] text-[#18231C] placeholder:text-[#6B7A70] transition-all focus:w-[124px] focus:bg-white focus:ring-1 focus:ring-[#BFD3BF] focus:outline-none"
+            />
+          </div>
+          {renderViewSwitch()}
+        </div>
+      </div>
+
+      {/* Inline event composer */}
+      {showAdd && (
+        <form
+          onSubmit={handleCreate}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setShowAdd(false);
+          }}
+          aria-label="New event"
+          className="me2-animate-popover absolute top-[54px] right-3 z-30 w-[min(320px,calc(100%-1.5rem))] rounded-2xl border border-[#E2E7DD] bg-white p-3 shadow-[0_16px_40px_-12px_rgba(24,35,28,0.28)]"
+        >
+          <div className="flex items-center justify-between pb-2">
+            <h3 className="text-[12px] font-bold text-[#18231C]">
+              New event
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowAdd(false)}
+              aria-label="Close new event form"
+              className="inline-flex h-5 w-5 items-center justify-center rounded-md text-[#6B7A70] transition-colors hover:bg-[#F1F4EE] hover:text-[#18231C] cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Event title"
+            aria-label="Event title"
+            autoFocus
+            className="h-8 w-full rounded-[9px] border border-[#E3E8DE] bg-[#FAFBF8] px-2.5 text-[11px] text-[#18231C] placeholder:text-[#6B7A70] focus:border-[#BFD3BF] focus:bg-white focus:outline-none"
+          />
+
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="mb-1 block text-[9.5px] font-medium text-[#6B7A70]">
+                Day
+              </span>
+              <input
+                type="text"
+                value={dayLabel}
+                onChange={(e) => setDayLabel(e.target.value)}
+                placeholder="Today, Mon, Dec 8"
+                className="h-8 w-full rounded-[9px] border border-[#E3E8DE] bg-[#FAFBF8] px-2.5 text-[11px] text-[#18231C] placeholder:text-[#6B7A70] focus:border-[#BFD3BF] focus:bg-white focus:outline-none"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[9.5px] font-medium text-[#6B7A70]">
+                Time
+              </span>
+              <input
+                type="text"
+                value={timeRange}
+                onChange={(e) => setTimeRange(e.target.value)}
+                placeholder="3:00 PM – 4:00 PM"
+                className="h-8 w-full rounded-[9px] border border-[#E3E8DE] bg-[#FAFBF8] px-2.5 text-[10.5px] tabular-nums text-[#18231C] placeholder:text-[#6B7A70] focus:border-[#BFD3BF] focus:bg-white focus:outline-none"
+              />
+            </label>
+          </div>
+
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9.5px] font-medium text-[#6B7A70]">
+                Color
+              </span>
+              {COLOR_SWATCHES.map((swatch) => {
+                const active = color === swatch.id;
+                return (
+                  <button
+                    key={swatch.id}
+                    type="button"
+                    onClick={() => setColor(swatch.id)}
+                    aria-label={swatch.label}
+                    aria-pressed={active}
+                    title={swatch.label}
+                    className={`inline-flex h-5 w-5 items-center justify-center rounded-full transition-all cursor-pointer ${
+                      active
+                        ? 'ring-2 ring-[#1E3B2B] ring-offset-1 ring-offset-white'
+                        : 'hover:scale-110'
+                    }`}
+                  >
+                    <span
+                      className={`h-3.5 w-3.5 rounded-full ${swatch.className}`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={!title.trim()}
+              className="rounded-[9px]"
+            >
+              Add event
+            </Button>
+          </div>
+        </form>
       )}
+
+      {viewMode === 'week' && renderWeekGrid()}
+      {viewMode === 'day' && (
+        <div className="flex h-[350px] flex-col xl:h-[394px]">
+          {renderWeekStrip()}
+          {renderDayView()}
+        </div>
+      )}
+      {viewMode === 'month' && renderMonthView()}
     </Card>
   );
 };

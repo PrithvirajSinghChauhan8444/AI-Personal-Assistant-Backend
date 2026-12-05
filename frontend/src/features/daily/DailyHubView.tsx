@@ -89,13 +89,13 @@ export const DailyHubView: React.FC = () => {
         </header>
 
         {/* Full-Height Balanced Bento Grid */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-3.5 lg:min-h-0 lg:flex-1 lg:grid-cols-12">
           {/* Left Column (8 cols): Calendar (top) + Inbox & Deadlines Bento Row (bottom) */}
-          <div className="flex min-h-0 flex-col gap-3.5 lg:col-span-8">
+          <div className="flex flex-col gap-3.5 lg:min-h-0 lg:col-span-8">
             <DailyCalendarPanel />
 
             {/* Bottom Bento Row filling space cleanly */}
-            <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:min-h-0 lg:flex-1">
               {/* Inbox Highlights */}
               <Card
                 padding="sm"
@@ -220,12 +220,12 @@ export const DailyHubView: React.FC = () => {
           </div>
 
           {/* Right Column (4 cols): Weather (Amber) + Tasks (Teal, flex-1) + Quick Routines (Triad) */}
-          <div className="flex min-h-0 flex-col gap-3.5 lg:col-span-4">
+          <div className="flex flex-col gap-3.5 lg:min-h-0 lg:col-span-4">
             <div className="shrink-0">
               <WeatherWidget />
             </div>
 
-            <div className="min-h-0 flex-1">
+            <div className="lg:min-h-0 lg:flex-1">
               <TasksWidget showFullLink />
             </div>
 
