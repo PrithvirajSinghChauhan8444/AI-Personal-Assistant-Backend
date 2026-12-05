@@ -18,7 +18,7 @@ export const WELCOME_STARTERS: StarterActionConfig[] = [
     helper: 'productivity',
     prompt: 'Check my unread emails today, highlight urgent deadlines, and prepare reply drafts.',
     iconName: 'mail',
-    badgeTone: 'from-[#E5EDFF] to-[#F3E8FF] text-[#3554B8]',
+    badgeTone: 'from-[#E8EAF6] to-[#C5CAE9] text-[#1A237E]',
   },
   {
     id: 'starter-files',
@@ -27,7 +27,7 @@ export const WELCOME_STARTERS: StarterActionConfig[] = [
     helper: 'system',
     prompt: 'Scan my Downloads folder, group receipts and documents, and propose a safe cleanup.',
     iconName: 'folder',
-    badgeTone: 'from-[#FDEBD3] to-[#FCE7F3] text-[#A25317]',
+    badgeTone: 'from-[#D8DCF2] to-[#C5CAE9] text-[#283593]',
   },
   {
     id: 'starter-web',
@@ -36,7 +36,7 @@ export const WELCOME_STARTERS: StarterActionConfig[] = [
     helper: 'research',
     prompt: 'Research and compare the best budget ergonomic desk chairs under $300 with pros and cons.',
     iconName: 'compass',
-    badgeTone: 'from-[#E2F6EC] to-[#E6F0FF] text-[#146D48]',
+    badgeTone: 'from-[#E8EAF6] to-[#D8DCF2] text-[#303F9F]',
   },
 ];
 

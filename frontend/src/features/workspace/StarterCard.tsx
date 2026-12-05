@@ -12,8 +12,15 @@ const ICON_SRC_MAP: Record<StarterActionConfig['iconName'], string> = {
   compass: '/icons/starter-research.png',
 };
 
+const CARD_SURFACE_MAP: Record<StarterActionConfig['iconName'], string> = {
+  mail: 'border-[#C5CAE9] bg-[#F4F6FC] hover:border-[#7986CB] hover:bg-[#ECEFFB] hover:shadow-[0_8px_22px_rgba(63,81,181,0.12)]',
+  folder: 'border-[#C5CAE9] bg-[#EEF0FA] hover:border-[#7986CB] hover:bg-[#E8EAF6] hover:shadow-[0_8px_22px_rgba(63,81,181,0.12)]',
+  compass: 'border-[#C5CAE9] bg-[#F4F6FC] hover:border-[#7986CB] hover:bg-[#ECEFFB] hover:shadow-[0_8px_22px_rgba(63,81,181,0.12)]',
+};
+
 export const StarterCard: React.FC<StarterCardProps> = ({ item, onSelect }) => {
   const iconSrc = ICON_SRC_MAP[item.iconName];
+  const cardSurface = CARD_SURFACE_MAP[item.iconName];
 
   return (
     <button
@@ -21,7 +28,9 @@ export const StarterCard: React.FC<StarterCardProps> = ({ item, onSelect }) => {
       onClick={() => onSelect(item)}
       className="group block h-full w-full text-left cursor-pointer"
     >
-      <div className="flex h-full flex-row items-start gap-3 rounded-2xl border border-[#E5E8EE] bg-white p-3.5 shadow-[0_1px_2px_rgba(18,21,28,0.03)] transition-all duration-150 group-hover:-translate-y-0.5 group-hover:border-[#CFD5E0] group-hover:shadow-[0_8px_20px_rgba(18,21,28,0.06)] group-active:translate-y-0 sm:flex-col sm:gap-0 sm:p-4">
+      <div
+        className={`flex h-full flex-row items-start gap-3 rounded-2xl border p-3.5 shadow-[0_2px_6px_rgba(18,21,28,0.03)] transition-all duration-150 group-hover:-translate-y-0.5 group-active:translate-y-0 sm:flex-col sm:gap-0 sm:p-4 ${cardSurface}`}
+      >
         <div
           className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br sm:mb-3.5 sm:h-11 sm:w-11 ${item.badgeTone} shadow-[inset_0_0_0_1px_rgba(255,255,255,0.75)] transition-transform duration-150 group-hover:scale-105`}
         >

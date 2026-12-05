@@ -1,7 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { ArrowLeft, PanelRightOpen, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ShieldCheck } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
-import { Button } from '../../components/ui/Button';
 import { HelperAvatar } from '../../components/ui/HelperAvatar';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import type { ChatSession } from '../../types/chat';
@@ -9,17 +8,17 @@ import { MessageBubble } from './MessageBubble';
 
 interface ConversationThreadProps {
   session: ChatSession;
+  compact?: boolean;
 }
 
 export const ConversationThread: React.FC<ConversationThreadProps> = ({
   session,
+  compact = false,
 }) => {
   const {
     createNewChat,
     resolveApproval,
     submitPrompt,
-    historyMode,
-    setHistoryMode,
     config,
   } = useWorkspace();
 
@@ -31,7 +30,11 @@ export const ConversationThread: React.FC<ConversationThreadProps> = ({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex items-center justify-between gap-3 border-b border-[#E5E8EE] bg-white/80 px-5 py-3 backdrop-blur-sm">
+      <header
+        className={`flex items-center justify-between gap-2 border-b border-[#E1E4F2] bg-white/85 backdrop-blur-sm ${
+          compact ? 'px-3.5 py-2.5' : 'px-5 py-3'
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
@@ -71,22 +74,15 @@ export const ConversationThread: React.FC<ConversationThreadProps> = ({
               ? 'Read-Only'
               : 'Trusted'}
           </Badge>
-
-          {historyMode === 'collapsed' && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setHistoryMode('compact')}
-            >
-              <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">History</span>
-            </Button>
-          )}
         </div>
       </header>
 
-      <div className="me2-scroll flex-1 overflow-y-auto px-5 py-6 sm:px-8">
-        <div className="mx-auto max-w-2xl space-y-6">
+      <div
+        className={`me2-scroll flex-1 overflow-y-auto ${
+          compact ? 'px-3.5 py-4' : 'px-5 py-6 sm:px-8'
+        }`}
+      >
+        <div className={compact ? 'space-y-4' : 'mx-auto max-w-2xl space-y-6'}>
           {session.messages.map((message) => (
             <MessageBubble
               key={message.id}

@@ -26,7 +26,13 @@ const SAFETY_LABELS: Record<SafetyMode, string> = {
   trusted: 'Auto-Safe',
 };
 
-export const CommandComposer: React.FC = () => {
+interface CommandComposerProps {
+  compact?: boolean;
+}
+
+export const CommandComposer: React.FC<CommandComposerProps> = ({
+  compact = false,
+}) => {
   const {
     submitPrompt,
     selectedHelper,
@@ -76,8 +82,8 @@ export const CommandComposer: React.FC = () => {
   };
 
   return (
-    <div className="px-4 pb-4 pt-2 sm:px-8 sm:pb-6">
-      <div className="relative mx-auto max-w-[780px]">
+    <div className={compact ? 'px-3 pb-3 pt-1.5' : 'px-4 pb-4 pt-2 sm:px-8 sm:pb-6'}>
+      <div className={`relative mx-auto ${compact ? 'w-full' : 'max-w-[780px]'}`}>
         {/* Popover Menus (anchored above composer so never clipped) */}
         {openMenu === 'attach' && (
           <div className="me2-animate-popover absolute bottom-full left-0 z-30 mb-2 w-72 rounded-2xl border border-[#E5E8EE] bg-white p-3 shadow-[0_12px_32px_rgba(18,21,28,0.12)]">
@@ -247,13 +253,17 @@ export const CommandComposer: React.FC = () => {
         />
 
         {/* Perched Desk-Bot Companion (inspired by tomodachi_pet.jpeg) */}
-        <SeatedCompanion composerFocused={composerFocused} />
+        {!compact && <SeatedCompanion composerFocused={composerFocused} />}
 
         {/* Floating Composer Box */}
-        <div className="relative z-20 rounded-[22px] border border-[#E5E8EE] bg-white px-4 pb-3 pt-3.5 shadow-[0_6px_22px_rgba(18,21,28,0.05)] transition-colors focus-within:border-[#C5CCD9]">
+        <div
+          className={`relative z-20 bg-[#F4F6F2] shadow-[0_2px_12px_rgba(24,35,28,0.025)] transition-all focus-within:bg-white focus-within:shadow-[0_6px_22px_rgba(30,59,43,0.08)] ${
+            compact ? 'rounded-2xl px-3 pb-2.5 pt-2.5' : 'rounded-[24px] px-4 pb-3 pt-3.5'
+          }`}
+        >
           <div className="flex items-start gap-2.5">
             <Sparkles
-              className="mt-1 h-4 w-4 shrink-0 text-[#767D8A]"
+              className="mt-1 h-4 w-4 shrink-0 text-[#2F5E44]"
               aria-hidden="true"
             />
             <textarea
@@ -310,7 +320,7 @@ export const CommandComposer: React.FC = () => {
                 onClick={() =>
                   setOpenMenu((prev) => (prev === 'helpers' ? null : 'helpers'))
                 }
-                className="group inline-flex h-8 items-center gap-1.5 rounded-full border border-[#E5E8EE] bg-[#F8F9FB] px-2.5 sm:px-3 text-xs font-medium text-[#545B68] transition-colors hover:border-[#D3D8E2] hover:bg-[#F0F2F5] hover:text-[#12151C] cursor-pointer"
+                className={`group inline-flex h-8 items-center gap-1.5 rounded-full border border-transparent px-2.5 sm:px-3 text-xs font-semibold transition-all hover:brightness-95 cursor-pointer ${activeHelper.accentBg} ${activeHelper.accentText}`}
               >
                 <HelperAvatar
                   helperId={selectedHelper}
@@ -357,7 +367,7 @@ export const CommandComposer: React.FC = () => {
                 onClick={handleSend}
                 disabled={!value.trim()}
                 aria-label="Send message"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#14171F] text-white shadow-sm transition-all duration-150 hover:bg-[#222836] active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:active:scale-100 cursor-pointer"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#1E3B2B] text-white shadow-[0_2px_8px_rgba(30,59,43,0.18)] transition-all duration-150 hover:bg-[#162C20] active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:active:scale-100 cursor-pointer"
               >
                 <ArrowUp className="h-4 w-4" />
               </button>

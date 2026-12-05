@@ -1,13 +1,45 @@
 import React from 'react';
-import { RefreshCw, ShieldAlert } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  Clock,
+  Mail,
+  Play,
+  RefreshCw,
+  ShieldAlert,
+} from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { HelperAvatar } from '../../components/ui/HelperAvatar';
 import { DAILY_ROUTINES } from '../../data/mockRoutines';
 import { useWorkspace } from '../../state/WorkspaceContext';
-import { CalendarWidget } from './CalendarWidget';
-import { RoutineCard } from './RoutineCard';
+import { DailyCalendarPanel } from './DailyCalendarPanel';
 import { TasksWidget } from './TasksWidget';
+import { WeatherWidget } from './WeatherWidget';
+
+const ROUTINE_TONES = [
+  {
+    card: 'bg-[#F0F5F0] hover:bg-[#E3EFE4]',
+    play: 'bg-[#E3EFE4] text-[#1E3B2B] group-hover:bg-[#1E3B2B] group-hover:text-white',
+    title: 'text-[#18231C]',
+  },
+  {
+    card: 'bg-[#F2F7F4] hover:bg-[#E4EFE8]',
+    play: 'bg-[#E4EFE8] text-[#2F5E44] group-hover:bg-[#2F5E44] group-hover:text-white',
+    title: 'text-[#18231C]',
+  },
+  {
+    card: 'bg-[#FAF5EB] hover:bg-[#F4EAD8]',
+    play: 'bg-[#F4EAD8] text-[#8B5E24] group-hover:bg-[#8B5E24] group-hover:text-white',
+    title: 'text-[#4A3212]',
+  },
+  {
+    card: 'bg-[#F0F5F0] hover:bg-[#E3EFE4]',
+    play: 'bg-[#E3EFE4] text-[#1E3B2B] group-hover:bg-[#1E3B2B] group-hover:text-white',
+    title: 'text-[#18231C]',
+  },
+];
 
 export const DailyHubView: React.FC = () => {
   const {
@@ -15,40 +47,39 @@ export const DailyHubView: React.FC = () => {
     pendingApprovalCount,
     setActiveRoute,
     config,
-    scheduleEvents,
-    tasks,
+    assignments,
     lastGoogleSyncLabel,
     syncGoogleWorkspace,
   } = useWorkspace();
 
   const firstName = config.userName.trim().split(' ')[0] || 'there';
-  const openTasks = tasks.filter((t) => !t.completed).length;
 
   return (
-    <section className="me2-scroll flex-1 overflow-y-auto bg-[#F8F9FB] px-4 py-5 sm:px-6 lg:px-8 lg:py-6">
-      <div className="mx-auto max-w-5xl">
-        <header className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight text-[#12151C] sm:text-2xl">
-              Today for {firstName}
+    <section className="me2-scroll flex min-h-0 flex-1 flex-col overflow-y-auto bg-[#ECEEE9] px-4 py-3.5 sm:px-5 lg:overflow-hidden lg:bg-transparent lg:px-1 lg:py-1">
+      <div className="mx-auto flex w-full max-w-[1360px] min-h-0 flex-1 flex-col gap-3.5">
+        {/* Compact Header */}
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-bold tracking-tight text-[#18231C] sm:text-2xl">
+              Good afternoon, {firstName}
             </h1>
-            <p className="mt-1 text-sm text-[#545B68]">
-              Your Google Calendar, Tasks, inbox highlights, and one-click everyday routines.
-            </p>
+            <span className="hidden rounded-full bg-[#E3EFE4] px-2.5 py-0.5 text-[11px] font-semibold text-[#1E3B2B] sm:inline-flex">
+              Sat, Dec 6
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" size="sm" onClick={syncGoogleWorkspace}>
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <RefreshCw className="h-3.5 w-3.5 text-[#2F5E44]" aria-hidden="true" />
               <span className="tabular-nums">{lastGoogleSyncLabel}</span>
             </Button>
             {pendingApprovalCount > 0 && (
               <Button
-                variant="secondary"
+                variant="primary"
                 size="sm"
                 onClick={() => setActiveRoute('approvals')}
               >
-                <ShieldAlert className="h-4 w-4 text-[#9A5D07]" aria-hidden="true" />
+                <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="tabular-nums">
                   {pendingApprovalCount} waiting for OK
                 </span>
@@ -57,92 +88,194 @@ export const DailyHubView: React.FC = () => {
           </div>
         </header>
 
-        {/* Active radar summary */}
-        <div className="mt-5 grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-          <Card padding="sm" className="bg-white">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#E8F3FF]">
-                <img
-                  src="/icons/starter-inbox.png"
-                  alt=""
-                  aria-hidden="true"
-                  className="h-6 w-6 object-contain"
-                />
-              </span>
-              <Badge tone="iris">Mail Watcher On</Badge>
-            </div>
-            <div className="mt-3 text-lg font-semibold tabular-nums text-[#12151C]">
-              2 urgent emails
-            </div>
-            <p className="mt-0.5 text-xs text-[#545B68]">
-              Prof. Miller submission thread & Dec 3 electricity bill
-            </p>
-          </Card>
+        {/* Full-Height Balanced Bento Grid */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-12">
+          {/* Left Column (8 cols): Calendar (top) + Inbox & Deadlines Bento Row (bottom) */}
+          <div className="flex min-h-0 flex-col gap-3.5 lg:col-span-8">
+            <DailyCalendarPanel />
 
-          <Card padding="sm" className="bg-white">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#E6F6EE]">
-                <img
-                  src="/icons/calendar-widget.png"
-                  alt=""
-                  aria-hidden="true"
-                  className="h-6 w-6 object-contain"
-                />
-              </span>
-              <Badge tone="emerald">Google Synced</Badge>
-            </div>
-            <div className="mt-3 text-lg font-semibold tabular-nums text-[#12151C]">
-              {scheduleEvents.length} events · {openTasks} tasks
-            </div>
-            <p className="mt-0.5 text-xs text-[#545B68]">
-              Morning focus blocks kept free per your Memory rule
-            </p>
-          </Card>
+            {/* Bottom Bento Row filling space cleanly */}
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 sm:grid-cols-2">
+              {/* Inbox Highlights */}
+              <Card
+                padding="sm"
+                className="flex flex-col justify-between bg-gradient-to-br from-[#FFFBF5] via-white to-white"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#FFF3E0] text-[#E65100]">
+                        <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                      </span>
+                      <h2 className="text-sm font-bold text-[#7C2D12]">
+                        Urgent Inbox
+                      </h2>
+                    </div>
+                    <Badge tone="amber">2 urgent</Badge>
+                  </div>
 
-          <Card padding="sm" className="bg-white">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#FEF3DC]">
-                <img
-                  src="/icons/shield-approval.png"
-                  alt=""
-                  aria-hidden="true"
-                  className="h-6 w-6 object-contain"
-                />
-              </span>
-              <Badge tone={pendingApprovalCount > 0 ? 'amber' : 'emerald'}>
-                {pendingApprovalCount > 0 ? 'Action Ready' : 'All Clear'}
-              </Badge>
+                  <div className="mt-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFF7ED]/70 px-3 py-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-[#141829]">
+                          Prof. Miller · Final Submission
+                        </div>
+                        <div className="truncate text-[11px] text-[#6B728E]">
+                          Confirmation reply draft ready
+                        </div>
+                      </div>
+                      <Badge tone="iris">Draft</Badge>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFF7ED]/70 px-3 py-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-[#141829]">
+                          City Power · Electricity Bill
+                        </div>
+                        <div className="truncate text-[11px] text-[#6B728E]">
+                          $64.20 · Reminder added
+                        </div>
+                      </div>
+                      <Badge tone="amber">Due Dec 3</Badge>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    submitPrompt(
+                      'Summarize my urgent emails today and show any pending reply drafts.',
+                      'productivity'
+                    )
+                  }
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#B45309] hover:text-[#7C2D12] cursor-pointer"
+                >
+                  <span>Triage inbox with Me2</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </Card>
+
+              {/* Coursework & Deadlines */}
+              <Card
+                padding="sm"
+                className="flex flex-col justify-between bg-gradient-to-br from-[#F4F8F4] via-white to-white"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#E3EFE4] text-[#1E3B2B]">
+                        <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                      </span>
+                      <h2 className="text-sm font-bold text-[#18231C]">
+                        Upcoming Deadlines
+                      </h2>
+                    </div>
+                    <Badge tone="emerald">{assignments.length} items</Badge>
+                  </div>
+
+                  <div className="mt-2.5 space-y-1.5">
+                    {assignments.slice(0, 2).map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 rounded-2xl bg-[#F3F6F2] px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-[#18231C]">
+                            {item.title}
+                          </div>
+                          <div className="truncate text-[11px] text-[#5B6860]">
+                            {item.courseName} · {item.dueLabel}
+                          </div>
+                        </div>
+                        <Badge
+                          tone={
+                            item.status === 'due_soon'
+                              ? 'amber'
+                              : item.status === 'submitted'
+                              ? 'emerald'
+                              : 'neutral'
+                          }
+                        >
+                          {item.status === 'due_soon'
+                            ? 'Due Soon'
+                            : item.status === 'submitted'
+                            ? 'Done'
+                            : 'Upcoming'}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveRoute('schedule')}
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#1E3B2B] hover:text-[#2F5E44] cursor-pointer"
+                >
+                  <span>View all deadlines</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </Card>
             </div>
-            <div className="mt-3 text-lg font-semibold tabular-nums text-[#12151C]">
-              {pendingApprovalCount} pending checks
+          </div>
+
+          {/* Right Column (4 cols): Weather (Amber) + Tasks (Teal, flex-1) + Quick Routines (Triad) */}
+          <div className="flex min-h-0 flex-col gap-3.5 lg:col-span-4">
+            <div className="shrink-0">
+              <WeatherWidget />
             </div>
-            <p className="mt-0.5 text-xs text-[#545B68]">
-              Drafts & file moves paused safely until you click Approve
-            </p>
-          </Card>
-        </div>
 
-        {/* Google Calendar & Google Tasks directly on Dashboard */}
-        <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <CalendarWidget maxItems={4} showFullLink />
-          <TasksWidget maxItems={4} showFullLink />
-        </div>
+            <div className="min-h-0 flex-1">
+              <TasksWidget showFullLink />
+            </div>
 
-        <h2 className="mt-8 text-base font-semibold text-[#12151C]">
-          One-click everyday routines
-        </h2>
-        <p className="mt-1 text-xs text-[#545B68]">
-          Click any routine to launch it in the workspace with live step-by-step progress.
-        </p>
-
-        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-          {DAILY_ROUTINES.map((routine) => (
-            <RoutineCard
-              key={routine.id}
-              routine={routine}
-              onRun={(item) => submitPrompt(item.prompt, item.helper)}
-            />
-          ))}
+            <Card
+              padding="sm"
+              className="shrink-0 bg-white"
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#18231C]">
+                  Quick Routines
+                </h2>
+                <span className="text-[11px] font-medium text-[#6E7B73]">
+                  1-click run
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {DAILY_ROUTINES.map((routine, idx) => {
+                  const tone = ROUTINE_TONES[idx % ROUTINE_TONES.length];
+                  return (
+                    <button
+                      key={routine.id}
+                      type="button"
+                      onClick={() => submitPrompt(routine.prompt, routine.helper)}
+                      className={`group flex items-center justify-between gap-1.5 rounded-2xl px-2.5 py-2 text-left transition-colors cursor-pointer ${tone.card}`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <HelperAvatar helperId={routine.helper} size="xs" />
+                        <div className="min-w-0">
+                          <div
+                            className={`line-clamp-2 text-[11px] font-semibold leading-tight ${tone.title}`}
+                          >
+                            {routine.title}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1 text-[10px] tabular-nums text-[#545B68]">
+                            <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                            {routine.estimatedTime}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors ${tone.play}`}
+                      >
+                        <Play className="h-2.5 w-2.5" aria-hidden="true" />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
+          </div>
         </div>
       </div>
     </section>

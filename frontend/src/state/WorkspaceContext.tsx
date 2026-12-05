@@ -67,6 +67,7 @@ interface WorkspaceContextValue {
   activeSession: ChatSession | null;
   selectSession: (sessionId: string) => void;
   createNewChat: () => void;
+  clearActiveSession: () => void;
   submitPrompt: (prompt: string, helper?: HelperId, attachments?: string[]) => void;
 
   selectedHelper: HelperId;
@@ -149,7 +150,7 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [activeRoute, setActiveRoute] = useState<NavRoute>('home');
+  const [activeRoute, setActiveRoute] = useState<NavRoute>('daily');
   const [configTab, setConfigTab] = useState<ConfigTab>('general');
   const [memoryTab, setMemoryTab] = useState<MemoryTab>('entries');
   const [historyMode, setHistoryMode] = useState<HistoryPanelMode>('compact');
@@ -229,6 +230,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
+  const clearActiveSession = () => {
+    setActiveSessionId(null);
+  };
+
   const submitPrompt = (
     prompt: string,
     helperOverride?: HelperId,
@@ -298,8 +303,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       setSessions((prev) => [newSession, ...prev]);
       setActiveSessionId(targetSessionId);
     }
-
-    setActiveRoute('home');
   };
 
   const toggleSessionChecked = (id: string) => {
@@ -586,6 +589,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         activeSession,
         selectSession,
         createNewChat,
+        clearActiveSession,
         submitPrompt,
         selectedHelper,
         setSelectedHelper,

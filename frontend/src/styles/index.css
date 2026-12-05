@@ -40,30 +40,32 @@
   --font-sans: "Figtree", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-canvas: #f4f5f7;
+  --color-canvas: #e5e8e1;
   --color-surface: #ffffff;
-  --color-surface-subtle: #f8f9fb;
-  --color-surface-muted: #f0f2f5;
-  --color-surface-card-slate: #dfe3ea;
+  --color-surface-subtle: #f4f5f1;
+  --color-surface-muted: #e6ebe4;
+  --color-surface-card-slate: #d8e0d6;
 
-  --color-ink: #12151c;
-  --color-ink-secondary: #545b68;
-  --color-ink-muted: #767d8a;
+  --color-ink: #18231c;
+  --color-ink-secondary: #4e5b53;
+  --color-ink-muted: #6e7b73;
 
-  --color-border: #e5e8ee;
-  --color-border-strong: #d3d8e2;
+  --color-border: #e2e6df;
+  --color-border-strong: #cdd5ca;
 
-  --color-obsidian: #14171f;
-  --color-obsidian-hover: #212633;
+  --color-obsidian: #1e3b2b;
+  --color-obsidian-hover: #162c20;
 
-  --color-iris: #6d63e6;
-  --color-iris-soft: #eeecfc;
-  --color-amber-soft: #fef3dc;
-  --color-amber-ink: #9a5d07;
-  --color-emerald-soft: #e6f6ee;
-  --color-emerald-ink: #116b45;
-  --color-rose-soft: #fdeceb;
-  --color-rose-ink: #a62626;
+  --color-iris: #2f5e44;
+  --color-iris-soft: #e3efe4;
+  --color-teal: #3d6e55;
+  --color-teal-soft: #e6f0ea;
+  --color-amber-soft: #faf2e4;
+  --color-amber-ink: #9a6b2f;
+  --color-emerald-soft: #e3efe4;
+  --color-emerald-ink: #1e4d33;
+  --color-rose-soft: #fbecec;
+  --color-rose-ink: #a63a3a;
 }
 
 @layer base {
@@ -83,14 +85,24 @@
   }
 
   ::selection {
-    background-color: #e6e3fc;
-    color: #12151c;
+    background-color: #d6e8d8;
+    color: #18231c;
   }
 
   :focus-visible {
     outline: 2px solid var(--color-iris);
     outline-offset: 2px;
   }
+}
+
+/* Botanical Sage & Warm Oat Cream canvas */
+.me2-colorful-canvas {
+  background-color: #dde3da;
+  background-image:
+    radial-gradient(at 15% 8%, rgba(246, 228, 198, 0.55) 0px, transparent 52%),
+    radial-gradient(at 88% 12%, rgba(236, 224, 200, 0.48) 0px, transparent 48%),
+    radial-gradient(at 80% 88%, rgba(164, 196, 172, 0.45) 0px, transparent 54%),
+    radial-gradient(at 16% 85%, rgba(182, 208, 186, 0.45) 0px, transparent 52%);
 }
 
 /* Refined, subtle scrollbar aligned with the porcelain palette */
@@ -115,6 +127,12 @@
 
 .me2-scroll::-webkit-scrollbar-thumb:hover {
   background-color: #b7bfce;
+}
+
+/* Softly release the sidebar list into the pinned profile card */
+.me2-sidebar-scroll {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
 }
 
 .tabular-nums {

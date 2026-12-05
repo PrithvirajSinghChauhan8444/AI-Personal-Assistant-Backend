@@ -5,23 +5,41 @@ import {
   Brain,
   CalendarDays,
   ChevronDown,
-  ChevronUp,
+  ChevronRight,
+  ChevronsUpDown,
   FolderArchive,
   Home,
+  Maximize2,
+  Pin,
   Plug,
+  Plus,
+  Search,
   Settings,
-  ShieldCheck,
+  Sparkles,
   Sun,
   X,
 } from 'lucide-react';
-import { Me2Emblem } from '../ui/Me2Emblem';
 import { HelperAvatar } from '../ui/HelperAvatar';
+import { Me2Emblem } from '../ui/Me2Emblem';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import type { HelperId } from '../../types/agent';
 import type { NavRoute } from '../../types/navigation';
 
 interface SidebarNavProps {
   onCloseMobile?: () => void;
+}
+
+interface NavItemConfig {
+  id: NavRoute;
+  label: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  badge?: number;
+}
+
+interface QuickHelperConfig {
+  id: HelperId;
+  label: string;
+  meta: string;
 }
 
 export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
@@ -34,18 +52,34 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
     historyMode,
     pendingApprovalCount,
     unreadNotificationCount,
+    sessions,
+    activeSessionId,
+    selectSession,
+    historySearch,
+    setHistorySearch,
     config,
     setConfigTab,
   } = useWorkspace();
 
+  const [workspaceOpen, setWorkspaceOpen] = useState(true);
+  const [systemOpen, setSystemOpen] = useState(false);
   const [helpersOpen, setHelpersOpen] = useState(true);
 
   const badgeCount = pendingApprovalCount + unreadNotificationCount;
-  const initials = config.userName
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? '')
-    .join('');
+
+  const safetyLabel =
+    config.safetyMode === 'supervised'
+      ? 'Supervised'
+      : config.safetyMode === 'read_only'
+      ? 'Read-Only'
+      : 'Auto-Safe';
+
+  const initials =
+    config.userName
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? '')
+      .join('') || 'ME';
 
   const handleNavClick = (route: NavRoute) => {
     if (historyMode === 'expanded') {
@@ -68,12 +102,21 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
     onCloseMobile?.();
   };
 
-  const navItems: {
-    id: NavRoute;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    badge?: number;
-  }[] = [
+  const handleSelectHistorySession = (sessionId: string) => {
+    selectSession(sessionId);
+    onCloseMobile?.();
+  };
+
+  const handleOpenProfile = () => {
+    if (historyMode === 'expanded') {
+      setHistoryMode('compact');
+    }
+    setConfigTab('safety');
+    setActiveRoute('config');
+    onCloseMobile?.();
+  };
+
+  const workspaceItems: NavItemConfig[] = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'daily', label: 'Daily Hub', icon: Sun },
     { id: 'schedule', label: 'Schedule & Courses', icon: CalendarDays },
@@ -84,36 +127,154 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
       icon: Bell,
       badge: badgeCount > 0 ? badgeCount : undefined,
     },
+  ];
+
+  const systemItems: NavItemConfig[] = [
     { id: 'memory', label: 'Memory Vault', icon: Brain },
+    { id: 'helpers', label: 'All Helpers', icon: Sparkles },
     { id: 'integrations', label: 'Connections', icon: Plug },
     { id: 'evals', label: 'Evals', icon: Activity },
-    { id: 'config', label: 'Config', icon: Settings },
+    { id: 'config', label: 'Settings', icon: Settings },
   ];
 
-  const quickHelpers: {
-    id: HelperId;
-    label: string;
-  }[] = [
-    { id: 'productivity', label: 'Inbox & Schedule' },
-    { id: 'system', label: 'Files & Desktop' },
-    { id: 'research', label: 'Web & Research' },
-    { id: 'browser', label: 'Web Errands' },
+  const quickHelpers: QuickHelperConfig[] = [
+    {
+      id: 'productivity',
+      label: 'Inbox & Schedule',
+      meta: 'Mail · Calendar',
+    },
+    {
+      id: 'system',
+      label: 'Files & Desktop',
+      meta: 'Local · Folders',
+    },
+    {
+      id: 'research',
+      label: 'Web & Research',
+      meta: 'Search · Summaries',
+    },
+    {
+      id: 'browser',
+      label: 'Web Errands',
+      meta: 'Forms · Checkout',
+    },
   ];
+
+  const visibleSessions = sessions.filter((s) => {
+    if (s.status === 'archived') return false;
+    if (!historySearch.trim()) return true;
+    const q = historySearch.toLowerCase();
+    return (
+      s.title.toLowerCase().includes(q) || s.preview.toLowerCase().includes(q)
+    );
+  });
+
+  const renderCollapsibleHeader = (
+    label: string,
+    open: boolean,
+    onToggle: () => void
+  ) => (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      className="group/header flex w-full items-center justify-between rounded-lg px-2.5 pt-1.5 pb-1 text-left cursor-pointer"
+    >
+      <span className="text-[11.5px] font-medium tracking-[0.01em] text-[#78857B] transition-colors group-hover/header:text-[#3C4D42]">
+        {label}
+      </span>
+      {open ? (
+        <ChevronDown
+          className="h-3 w-3 text-[#8A968D] transition-colors group-hover/header:text-[#3C4D42]"
+          aria-hidden="true"
+        />
+      ) : (
+        <ChevronRight
+          className="h-3 w-3 text-[#8A968D] transition-colors group-hover/header:text-[#3C4D42]"
+          aria-hidden="true"
+        />
+      )}
+    </button>
+  );
+
+  const renderStaticHeader = (label: string, trailing?: React.ReactNode) => (
+    <div className="flex items-center justify-between px-2.5 pt-1.5 pb-1">
+      <span className="text-[11.5px] font-medium tracking-[0.01em] text-[#78857B]">
+        {label}
+      </span>
+      {trailing}
+    </div>
+  );
+
+  const renderNavButton = (item: NavItemConfig) => {
+    const Icon = item.icon;
+    const active = activeRoute === item.id && historyMode !== 'expanded';
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => handleNavClick(item.id)}
+        aria-current={active ? 'page' : undefined}
+        className={`flex w-full items-center gap-2.5 rounded-[12px] px-2.5 py-2 text-[14px] transition-all duration-150 cursor-pointer ${
+          active
+            ? 'bg-white/95 font-semibold text-[#18231C] shadow-[0_3px_12px_rgba(24,35,28,0.07)]'
+            : 'font-medium text-[#46564C] hover:bg-white/45 hover:text-[#18231C]'
+        }`}
+      >
+        <Icon
+          className={`h-[17px] w-[17px] shrink-0 ${
+            active ? 'text-[#1E3B2B]' : 'text-[#6B7A70]'
+          }`}
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+        <span className="flex-1 truncate text-left">{item.label}</span>
+
+        {item.badge !== undefined && (
+          <span className="ml-1 inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[#1E3B2B] px-1.5 text-[10px] font-semibold tabular-nums text-white shadow-[0_1px_3px_rgba(30,59,43,0.25)]">
+            {item.badge}
+          </span>
+        )}
+      </button>
+    );
+  };
 
   return (
-    <aside className="flex h-full w-[240px] lg:w-[224px] xl:w-[244px] shrink-0 flex-col justify-between border-r border-[#E5E8EE] bg-[#F7F8FA] px-3 py-4">
-      <div className="min-h-0 flex-1 overflow-y-auto me2-scroll">
-        {/* Brand Header */}
-        <div className="flex items-center justify-between px-2 pb-4">
+    <aside className="relative m-3 flex h-[calc(100%-1.5rem)] w-[268px] max-w-[calc(100vw-1.5rem)] shrink-0 flex-col overflow-hidden rounded-[30px] border border-white/55 bg-[linear-gradient(158deg,rgba(247,248,242,0.9)_0%,rgba(234,241,229,0.8)_46%,rgba(214,228,214,0.84)_100%)] p-3 shadow-[0_20px_48px_-16px_rgba(24,35,28,0.28)] backdrop-blur-2xl lg:w-[252px] xl:w-[272px]">
+      {/* Soft top light, echoing the frosted pane in the reference */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-white/55 to-transparent"
+      />
+
+      {/* Brand Header */}
+      <div className="relative flex items-center justify-between px-2 pt-1 pb-3">
+        <button
+          type="button"
+          onClick={() => handleNavClick('home')}
+          className="flex items-center gap-2.5 text-left cursor-pointer"
+        >
+          <Me2Emblem variant="mark" className="h-8 w-8" />
+          <span className="text-[19px] font-bold tracking-[-0.02em] text-[#18231C]">
+            Me2
+          </span>
+        </button>
+
+        <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => handleNavClick('home')}
-            className="flex items-center gap-2.5 text-left cursor-pointer"
+            onClick={() => {
+              if (historyMode === 'expanded') {
+                setHistoryMode('compact');
+              }
+              createNewChat();
+              onCloseMobile?.();
+            }}
+            title="New chat"
+            aria-label="New chat"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#1E3B2B] text-white shadow-[0_3px_10px_rgba(30,59,43,0.24)] transition-all hover:bg-[#162C20] active:scale-95 cursor-pointer"
           >
-            <Me2Emblem variant="mark" className="h-7 w-7" />
-            <span className="text-[17px] font-bold tracking-tight text-[#12151C]">
-              Me2
-            </span>
+            <Plus className="h-4 w-4" aria-hidden="true" />
           </button>
 
           {onCloseMobile && (
@@ -121,132 +282,201 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
               type="button"
               onClick={onCloseMobile}
               aria-label="Close navigation"
-              className="rounded-lg p-1 text-[#545B68] hover:bg-[#E5E8EE] lg:hidden cursor-pointer"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#4E5B53] transition-colors hover:bg-white/60 lg:hidden cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
           )}
         </div>
+      </div>
 
-        {/* Primary Navigation */}
-        <nav aria-label="Primary navigation" className="space-y-0.5">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeRoute === item.id && historyMode !== 'expanded';
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNavClick(item.id)}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-[13.5px] transition-colors cursor-pointer ${
-                  active
-                    ? 'border border-[#E5E8EE] bg-white font-semibold text-[#12151C] shadow-[0_1px_2px_rgba(18,21,28,0.05)]'
-                    : 'border border-transparent font-medium text-[#545B68] hover:bg-[#EFF1F5] hover:text-[#12151C]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 truncate">
-                  <Icon
-                    className={`h-4 w-4 shrink-0 ${
-                      active ? 'text-[#12151C]' : 'text-[#6A7180]'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{item.label}</span>
-                </span>
+      {/* Scrollable navigation + history */}
+      <div className="me2-scroll me2-sidebar-scroll relative min-h-0 flex-1 overflow-y-auto pr-0.5">
+        {/* Workspace */}
+        <div className="pb-2">
+          {renderCollapsibleHeader('Workspace', workspaceOpen, () =>
+            setWorkspaceOpen((prev) => !prev)
+          )}
 
-                {item.badge !== undefined && (
-                  <span className="ml-1.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#14171F] px-1.5 text-[11px] font-semibold tabular-nums text-white">
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+          {workspaceOpen && (
+            <nav
+              aria-label="Workspace navigation"
+              className="mt-0.5 space-y-0.5"
+            >
+              {workspaceItems.map(renderNavButton)}
+            </nav>
+          )}
+        </div>
 
-        {/* Collapsible Helpers Group */}
-        <div className="mt-5 border-t border-[#E5E8EE] pt-3.5">
-          <button
-            type="button"
-            onClick={() => setHelpersOpen((prev) => !prev)}
-            className="flex w-full items-center justify-between px-3 py-1.5 text-xs font-semibold text-[#12151C] hover:text-[#4B42B2] cursor-pointer"
-          >
-            <span>Quick helpers</span>
-            {helpersOpen ? (
-              <ChevronUp className="h-3.5 w-3.5 text-[#545B68]" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5 text-[#545B68]" />
-            )}
-          </button>
+        {/* Quick Helpers — estate-style cards with icon tiles */}
+        <div className="border-t border-[#18231C]/[0.07] pt-1 pb-2">
+          {renderCollapsibleHeader('Quick Helpers', helpersOpen, () =>
+            setHelpersOpen((prev) => !prev)
+          )}
 
           {helpersOpen && (
-            <div className="me2-animate-view mt-1 space-y-0.5">
+            <div className="mt-0.5 space-y-0.5">
               {quickHelpers.map((helper) => (
                 <button
                   key={helper.id}
                   type="button"
                   onClick={() => handleQuickHelper(helper.id)}
-                  className="group flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-[13px] font-medium text-[#545B68] transition-colors hover:bg-[#EFF1F5] hover:text-[#12151C] cursor-pointer"
+                  className="group flex w-full items-center gap-2.5 rounded-[14px] px-2 py-1.5 text-left transition-colors duration-150 hover:bg-white/45 cursor-pointer"
                 >
-                  <HelperAvatar helperId={helper.id} size="xs" />
-                  <span className="truncate">{helper.label}</span>
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-white/70 bg-white/80 shadow-[0_2px_6px_rgba(24,35,28,0.06)] transition-colors group-hover:bg-white">
+                    <HelperAvatar helperId={helper.id} size="md" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-semibold leading-tight text-[#223227]">
+                      {helper.label}
+                    </span>
+                    <span className="mt-0.5 block truncate text-[11px] font-medium leading-tight text-[#78857B]">
+                      {helper.meta}
+                    </span>
+                  </span>
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={() => handleNavClick('helpers')}
-                className={`group flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-[13px] transition-colors cursor-pointer ${
-                  activeRoute === 'helpers'
-                    ? 'bg-white font-semibold text-[#12151C]'
-                    : 'font-medium text-[#545B68] hover:bg-[#EFF1F5] hover:text-[#12151C]'
-                }`}
-              >
-                <HelperAvatar helperId="auto" size="xs" />
-                <span className="truncate">All helpers</span>
-              </button>
             </div>
           )}
         </div>
-      </div>
 
-      {/* Bottom Profile & Safety Card */}
-      <div className="mt-3 rounded-2xl border border-[#D4DAE3] bg-[#DFE4EC] p-3">
-        <div className="flex items-center gap-2.5">
-          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#14171F] text-xs font-semibold text-white">
-            {initials || 'ME'}
-            <span
-              className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[#DFE4EC] bg-[#1D9A64]"
-              aria-hidden="true"
-            />
-          </div>
-          <div className="min-w-0">
-            <div className="truncate text-[13px] font-semibold text-[#12151C]">
-              {config.userName}
-            </div>
-            <div className="truncate text-[11px] text-[#4A515E]">
-              {config.useLocalOllama ? 'Local Private Mode' : config.userHandle}
-            </div>
-          </div>
+        {/* AI & System */}
+        <div className="border-t border-[#18231C]/[0.07] pt-1 pb-2">
+          {renderCollapsibleHeader('AI & System', systemOpen, () =>
+            setSystemOpen((prev) => !prev)
+          )}
+
+          {systemOpen && (
+            <nav
+              aria-label="AI and system navigation"
+              className="mt-0.5 space-y-0.5"
+            >
+              {systemItems.map(renderNavButton)}
+            </nav>
+          )}
         </div>
 
+        {/* Recents / Chat History */}
+        <div className="border-t border-[#18231C]/[0.07] pt-1 pb-4">
+          {renderStaticHeader(
+            'Recents',
+            <div className="flex items-center gap-1">
+              <span className="rounded-full bg-white/70 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#415246]">
+                {visibleSessions.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setHistoryMode(
+                    historyMode === 'expanded' ? 'compact' : 'expanded'
+                  );
+                  onCloseMobile?.();
+                }}
+                title="Expand chat history"
+                aria-label="Expand chat history"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-[#78857B] transition-colors hover:bg-white/65 hover:text-[#18231C] cursor-pointer"
+              >
+                <Maximize2 className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
+          <div className="relative mb-2 px-1">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[#78857B]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={historySearch}
+              onChange={(e) => setHistorySearch(e.target.value)}
+              placeholder="Search chats"
+              aria-label="Search chat history"
+              className="h-8 w-full rounded-[11px] border border-white/60 bg-white/55 pr-2.5 pl-8 text-[12px] text-[#18231C] placeholder:text-[#78857B] backdrop-blur-sm transition-colors focus:bg-white/95 focus:outline-none focus:ring-1 focus:ring-[#AFC3B2]"
+            />
+          </div>
+
+          <div className="space-y-0.5 pb-1">
+            {visibleSessions.length === 0 ? (
+              <div className="rounded-2xl px-3 py-4 text-center text-[11.5px] text-[#78857B]">
+                No matching chats.
+              </div>
+            ) : (
+              visibleSessions.map((session) => {
+                const isActive =
+                  activeSessionId === session.id &&
+                  activeRoute === 'home' &&
+                  historyMode !== 'expanded';
+                return (
+                  <button
+                    key={session.id}
+                    type="button"
+                    onClick={() => handleSelectHistorySession(session.id)}
+                    className={`group flex w-full flex-col rounded-[12px] px-2.5 py-2 text-left transition-all duration-150 cursor-pointer ${
+                      isActive
+                        ? 'bg-white/95 shadow-[0_3px_12px_rgba(24,35,28,0.06)]'
+                        : 'hover:bg-white/45'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-1.5">
+                      <span className="truncate text-[13px] font-semibold text-[#18231C]">
+                        {session.title}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {session.status === 'needs_approval' && (
+                          <span
+                            className="h-1.5 w-1.5 rounded-full bg-[#D9820B]"
+                            title="Needs 1-click approval"
+                          />
+                        )}
+                        {session.pinned && (
+                          <Pin
+                            className="h-3 w-3 text-[#78857B]"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </div>
+                    </div>
+                    <p className="mt-0.5 w-full truncate text-[11px] text-[#78857B]">
+                      {session.preview}
+                    </p>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Account / profile — pinned to the bottom like the reference */}
+      <div className="relative mt-1 border-t border-[#18231C]/[0.07] pt-2.5">
         <button
           type="button"
-          onClick={() => {
-            setConfigTab('safety');
-            handleNavClick('config');
-          }}
-          className="mt-2.5 flex w-full items-center gap-2 rounded-full bg-[#EEF1F6] px-2.5 py-1.5 text-xs font-semibold text-[#12151C] shadow-[0_1px_2px_rgba(18,21,28,0.06)] transition-colors hover:bg-white cursor-pointer"
+          onClick={handleOpenProfile}
+          title={`${config.userName} · ${safetyLabel}`}
+          className="group flex w-full items-center gap-2.5 rounded-[16px] border border-white/65 bg-white/80 p-2 pr-2.5 text-left shadow-[0_2px_10px_rgba(24,35,28,0.05)] backdrop-blur-md transition-all hover:bg-white cursor-pointer"
         >
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#14171F] text-white">
-            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+          <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#D8EAD9] text-[11.5px] font-bold text-[#1E3B2B]">
+            {initials}
+            <span
+              className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#2E7D32]"
+              aria-hidden="true"
+            />
           </span>
-          <span className="truncate">
-            {config.safetyMode === 'supervised'
-              ? 'Safety: Supervised'
-              : config.safetyMode === 'read_only'
-              ? 'Safety: Read-Only'
-              : 'Safety: Auto-Safe'}
+
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-semibold leading-tight text-[#18231C]">
+              {config.userName}
+            </span>
+            <span className="mt-0.5 block truncate text-[10.5px] leading-tight text-[#78857B]">
+              {safetyLabel} · {config.userHandle}
+            </span>
           </span>
+
+          <ChevronsUpDown
+            className="h-4 w-4 shrink-0 text-[#78857B] transition-colors group-hover:text-[#18231C]"
+            aria-hidden="true"
+          />
         </button>
       </div>
     </aside>
