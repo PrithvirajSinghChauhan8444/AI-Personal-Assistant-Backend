@@ -1,6 +1,7 @@
 """Framework-Free Async ReAct Engine for Layer 6 Agents."""
 
 import asyncio
+import dataclasses
 import json
 import time
 import uuid
@@ -24,6 +25,13 @@ from src.models.types import ToolCallChunk
 
 _active_workers: Dict[str, Dict[str, Any]] = {}
 _global_observers: List[ReActObserver] = []
+
+WORKER_SCOPE_RULE = (
+    "### Worker Scope Rule\n"
+    "- Focus strictly on your assigned subtask and only perform actions supported by your available tools.\n"
+    "- Ignore any part of the `Original User Request` that is outside your capabilities or assigned to another worker—do not attempt it, mention it, or apologize for lacking tools for it.\n"
+    "- Only if your assigned subtask itself cannot be completed with your available tools, state that concisely."
+)
 
 
 def register_global_react_observer(observer: ReActObserver) -> None:
@@ -106,9 +114,100 @@ class ReActEngine:
     def _get_observers(self) -> List[ReActObserver]:
         return list(dict.fromkeys(self._observers + _global_observers))
 
+    def _prepare_skills(
+        self,
+        ctx: AgentContext,
+        worker_id: str,
+    ) -> tuple[AgentContext, List[Any], List[str]]:
+        """Injects progressive-disclosure skill index, preloaded skills, and skill tools."""
+        effective_tools = list(ctx.available_tools) if ctx.available_tools else []
+        if worker_id == "summarizer" or (ctx.metadata and ctx.metadata.get("disable_skills")):
+            return ctx, effective_tools, []
+
+        try:
+            from src.skills import build_skill_index_prompt, get_skill_loader
+
+            loader = get_skill_loader()
+            prompt_additions, preloaded_names = self._inject_preloaded_skills(ctx, loader)
+            if loader.list_skills(agent_name=worker_id) and loader.config.get("inject_into_workers", True):
+                if "### Available Skills" not in (ctx.system_prompt or ""):
+                    idx_prompt = build_skill_index_prompt(agent_name=worker_id)
+                    if idx_prompt:
+                        prompt_additions.append(idx_prompt)
+                self._attach_skill_tools(ctx, effective_tools)
+
+            if prompt_additions:
+                base = (ctx.system_prompt or "").strip()
+                merged = f"{base}\n\n" + "\n\n".join(prompt_additions) if base else "\n\n".join(prompt_additions)
+                ctx = dataclasses.replace(ctx, system_prompt=merged)
+            return ctx, effective_tools, preloaded_names
+        except Exception as err:
+            import sys
+            sys.stderr.write(f"[ReActEngine] Warning: skill setup failed for {worker_id}: {err}\n")
+            return ctx, effective_tools, []
+
+    @staticmethod
+    def _inject_preloaded_skills(ctx: AgentContext, loader: Any) -> tuple[List[str], List[str]]:
+        """Formats explicitly requested skills from ctx.metadata into prompt additions."""
+        from src.skills import build_preloaded_skills_prompt
+
+        raw = ctx.metadata.get("skills") if ctx.metadata else None
+        if isinstance(raw, str):
+            raw = [s.strip() for s in raw.split(",") if s.strip()]
+        if not isinstance(raw, (list, tuple)) or not raw:
+            return [], []
+
+        preloaded = build_preloaded_skills_prompt(raw)
+        if not preloaded:
+            return [], []
+
+        names: List[str] = []
+        for item in raw:
+            clean = str(item).strip().lower()
+            if clean and loader.get_metadata(clean) and clean not in names:
+                names.append(clean)
+        return [preloaded], names
+
+    def _attach_skill_tools(self, ctx: AgentContext, effective_tools: List[Any]) -> None:
+        """Registers skill_list and skill_load on the worker's tool list and dispatcher."""
+        if not effective_tools and not (ctx.metadata and ctx.metadata.get("enable_skills")):
+            return
+        from src.skills import SKILL_LOCAL_HANDLERS, SKILL_TOOLS
+
+        existing_names = {t.name for t in effective_tools}
+        for tool_def in SKILL_TOOLS:
+            if tool_def.name not in existing_names:
+                effective_tools.append(tool_def)
+                self.tool_dispatcher.register_tool_definition(tool_def)
+        for h_name, h_fn in SKILL_LOCAL_HANDLERS.items():
+            if h_name not in self.tool_dispatcher.local_handlers:
+                self.tool_dispatcher.register_handler(h_name, h_fn)
+
+    @staticmethod
+    def _apply_worker_scope_rule(ctx: AgentContext, worker_id: str) -> AgentContext:
+        """Ensures specialist workers stay scoped to their assigned subtask and tools."""
+        if worker_id == "summarizer":
+            return ctx
+        base = (ctx.system_prompt or "").strip()
+        if "### Worker Scope Rule" in base:
+            return ctx
+        merged = f"{base}\n\n{WORKER_SCOPE_RULE}" if base else WORKER_SCOPE_RULE
+        return dataclasses.replace(ctx, system_prompt=merged)
+
     async def run(self, ctx: AgentContext) -> AgentTurnResult:
         """Executes the autonomous reasoning and action loop for a given context."""
         worker_id = (ctx.agent_type.value if hasattr(ctx.agent_type, "value") else str(ctx.agent_type)).lower()
+        ctx = self._apply_worker_scope_rule(ctx, worker_id)
+        ctx, effective_tools, skills_used = self._prepare_skills(ctx, worker_id)
+        if skills_used and hasattr(self.pipe_emitter, "emit_thought"):
+            try:
+                await self.pipe_emitter.emit_thought(
+                    ctx.turn_id,
+                    worker_id,
+                    f"[Skills] Preloaded: {', '.join(skills_used)}",
+                )
+            except Exception:
+                pass
         _active_workers[worker_id] = {
             "turn_id": ctx.turn_id,
             "is_running": True,
@@ -126,7 +225,7 @@ class ReActEngine:
             attachments=ctx.attachments,
         )
 
-        tool_schemas = [t.to_dict() for t in ctx.available_tools] if ctx.available_tools else None
+        tool_schemas = [t.to_dict() for t in effective_tools] if effective_tools else None
         iterations = 0
         total_tool_calls = 0
         latest_text = ""
@@ -138,8 +237,13 @@ class ReActEngine:
                     _active_workers[worker_id]["current_iteration"] = iterations
 
                 # 2C: Turn-aligned sliding-window context guardrail to prevent overflow without orphaning tool results
-                if len(messages) > 20:
-                    messages = _trim_messages_to_window(messages, max_messages=20)
+                raw_window = ctx.metadata.get("max_messages_window", 20) if isinstance(ctx.metadata, dict) else 20
+                try:
+                    window_limit = max(6, int(raw_window))
+                except (TypeError, ValueError):
+                    window_limit = 20
+                if len(messages) > window_limit:
+                    messages = _trim_messages_to_window(messages, max_messages=window_limit)
 
                 step_text, tool_chunks = await self._stream_model_turn(ctx, messages, tool_schemas)
                 if step_text:
@@ -157,13 +261,16 @@ class ReActEngine:
                         final_response=latest_text,
                         iterations_used=iterations,
                         tool_calls_executed=total_tool_calls,
+                        skills_used=skills_used,
                     )
 
                 tool_intents = self._parse_tool_intents(tool_chunks)
                 total_tool_calls += len(tool_intents)
 
                 self._record_assistant_turn(messages, step_text, tool_intents)
-                challenge = await self._execute_and_record_tools(ctx, messages, tool_intents)
+                challenge = await self._execute_and_record_tools(
+                    ctx, messages, tool_intents, skills_used=skills_used
+                )
 
                 # 2A: Human-in-the-Loop (HITL) Termination Guardrail
                 if challenge:
@@ -176,6 +283,7 @@ class ReActEngine:
                         ),
                         iterations_used=iterations,
                         tool_calls_executed=total_tool_calls,
+                        skills_used=skills_used,
                     )
 
                 for obs in self._get_observers():
@@ -194,6 +302,7 @@ class ReActEngine:
                 final_response=final_msg,
                 iterations_used=iterations,
                 tool_calls_executed=total_tool_calls,
+                skills_used=skills_used,
             )
 
         except asyncio.CancelledError:
@@ -202,6 +311,7 @@ class ReActEngine:
                 final_response=latest_text,
                 iterations_used=iterations,
                 tool_calls_executed=total_tool_calls,
+                skills_used=skills_used,
             )
         except Exception as exc:
             return AgentTurnResult(
@@ -209,6 +319,7 @@ class ReActEngine:
                 final_response=f"Execution error: {exc}",
                 iterations_used=iterations,
                 tool_calls_executed=total_tool_calls,
+                skills_used=skills_used,
             )
         finally:
             if worker_id in _active_workers:
@@ -315,7 +426,11 @@ class ReActEngine:
         })
 
     async def _execute_and_record_tools(
-        self, ctx: AgentContext, messages: List[Dict[str, Any]], intents: List[ToolCallIntent]
+        self,
+        ctx: AgentContext,
+        messages: List[Dict[str, Any]],
+        intents: List[ToolCallIntent],
+        skills_used: Optional[List[str]] = None,
     ) -> Optional[Dict[str, Any]]:
         worker_id = (ctx.agent_type.value if hasattr(ctx.agent_type, "value") else str(ctx.agent_type)).lower()
         pending_challenge: Optional[Dict[str, Any]] = None
@@ -341,6 +456,25 @@ class ReActEngine:
 
             if worker_id in _active_workers:
                 _active_workers[worker_id]["active_tool"] = None
+
+            if (
+                intent.tool_name == "skill_load"
+                and not tool_res.is_error
+                and not str(tool_res.output).startswith("Error:")
+            ):
+                loaded_name = str((intent.arguments or {}).get("name") or "").strip().lower()
+                if loaded_name:
+                    if skills_used is not None and loaded_name not in skills_used:
+                        skills_used.append(loaded_name)
+                    if hasattr(self.pipe_emitter, "emit_thought"):
+                        try:
+                            await self.pipe_emitter.emit_thought(
+                                ctx.turn_id,
+                                worker_id,
+                                f"[Skills] Loaded: {loaded_name}",
+                            )
+                        except Exception:
+                            pass
 
             for obs in self._get_observers():
                 try:

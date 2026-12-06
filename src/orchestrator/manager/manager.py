@@ -87,6 +87,13 @@ DEFAULT_WORKER_SPECS = [
             "Assign when the user asks to enable/disable an agent or worker, list agents or models, change an agent's model/temperature, toggle a tool on/off, or inspect/change assistant runtime configuration.",
         ],
     },
+    {
+        "name": "github",
+        "description": "GitHub account management, repository exploration, branch & commit inspection, file/directory content retrieval, recent activity tracking, and remote code search.",
+        "routing_rules": [
+            "Assign when the user asks about GitHub profiles, repositories, branches, commits, recent GitHub activity, reading files/directories in a GitHub repo, or searching code on GitHub.",
+        ],
+    },
 ]
 
 
@@ -280,6 +287,22 @@ class ManagerAgent:
         formatted = template.replace("{{AVAILABLE_WORKERS}}", "\n".join(worker_bullets))
         formatted = formatted.replace("{{WORKSPACE_DIR}}", ws_dir)
         formatted = formatted.replace("{{ARTIFACTS_DIR}}", art_dir)
+
+        try:
+            from src.skills import build_skill_index_prompt, get_skill_loader
+
+            loader = get_skill_loader()
+            if loader.config.get("inject_into_manager", True):
+                skill_index = build_skill_index_prompt()
+                if skill_index:
+                    formatted = (
+                        f"{formatted}\n\n{skill_index}\n"
+                        "When a subtask benefits from a listed skill, mention the skill name in the subtask description "
+                        "so the assigned worker can load it via `skill_load`."
+                    )
+        except Exception as err:
+            sys.stderr.write(f"[ManagerAgent] Warning: could not build skill index: {err}\n")
+
         return formatted
 
     def _load_core_profile(self) -> str:

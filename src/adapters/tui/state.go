@@ -80,6 +80,7 @@ type UIState struct {
 	// Status & Metadata
 	SessionID     string
 	ActiveAgent   string
+	ActiveSkill   string
 	AssignedModel string
 	StatusMessage string
 	ErrorMessage  string

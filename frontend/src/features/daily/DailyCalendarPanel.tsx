@@ -40,8 +40,38 @@ interface DayCell {
   events: PositionedEvent[];
 }
 
+const TODAY_YEAR = 2026;
+const TODAY_MONTH = 11; // December (0-based)
 const TODAY_DATE = 6; // Mock calendar treats Saturday, Dec 6 as today
 const DAYS_IN_MONTH = 31;
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+const MONTH_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
 const HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 const HOUR_HEIGHT = 44;
 const FIRST_HOUR = HOURS[0];
@@ -285,6 +315,10 @@ export const DailyCalendarPanel: React.FC = () => {
   const [viewMode, setViewMode] = useState<CalendarViewMode>('week');
   const [searchQuery, setSearchQuery] = useState('');
   const [showAdd, setShowAdd] = useState(false);
+  const [visibleMonth, setVisibleMonth] = useState({
+    year: TODAY_YEAR,
+    month: TODAY_MONTH,
+  });
   const [selectedDay, setSelectedDay] = useState(TODAY_DATE);
   const [revealHour, setRevealHour] = useState<number | null>(null);
   const weekScrollRef = useRef<HTMLDivElement | null>(null);
@@ -329,35 +363,48 @@ export const DailyCalendarPanel: React.FC = () => {
     });
   }, [allEvents, filterTab, searchQuery]);
 
+  const visibleYear = visibleMonth.year;
+  const visibleMonthIndex = visibleMonth.month;
+  const daysInMonth = new Date(
+    visibleYear,
+    visibleMonthIndex + 1,
+    0
+  ).getDate();
+  const monthName = MONTH_NAMES[visibleMonthIndex];
+  const monthShort = MONTH_SHORT[visibleMonthIndex];
+  const isReferenceMonth =
+    visibleYear === TODAY_YEAR && visibleMonthIndex === TODAY_MONTH;
+  const eventsForVisibleMonth = isReferenceMonth ? filteredEvents : [];
+
   const weekStart = Math.floor((selectedDay - 1) / 7) * 7 + 1;
-  const weekEnd = Math.min(weekStart + 6, DAYS_IN_MONTH);
-  const weekEvents = filteredEvents.filter(
+  const weekEnd = Math.min(weekStart + 6, daysInMonth);
+  const weekEvents = eventsForVisibleMonth.filter(
     (ev) => ev.dateNum >= weekStart && ev.dateNum <= weekEnd
   );
-  const dayEvents = filteredEvents
+  const dayEvents = eventsForVisibleMonth
     .filter((ev) => ev.dateNum === selectedDay)
     .sort((a, b) => a.startHour - b.startHour);
-  const monthEvents = filteredEvents.filter(
-    (ev) => ev.dateNum <= DAYS_IN_MONTH
+  const monthEvents = eventsForVisibleMonth.filter(
+    (ev) => ev.dateNum <= daysInMonth
   );
 
   const weekDays: DayCell[] = Array.from({ length: 7 }, (_, idx) => {
     const num = weekStart + idx;
-    const inMonth = num <= DAYS_IN_MONTH;
+    const inMonth = num <= daysInMonth;
     return {
       num,
       weekdayShort: WEEKDAY_SHORT[idx],
       inMonth,
-      isToday: inMonth && num === TODAY_DATE,
+      isToday: inMonth && isReferenceMonth && num === TODAY_DATE,
       isSelected: inMonth && num === selectedDay,
       events: inMonth
-        ? filteredEvents.filter((ev) => ev.dateNum === num)
+        ? eventsForVisibleMonth.filter((ev) => ev.dateNum === num)
         : [],
     };
   });
 
-  const isSelectedToday = selectedDay === TODAY_DATE;
-  const selectedDayLabel = `${WEEKDAY_LONG[(selectedDay - 1) % 7]}, December ${selectedDay}`;
+  const isSelectedToday = isReferenceMonth && selectedDay === TODAY_DATE;
+  const selectedDayLabel = `${WEEKDAY_LONG[(selectedDay - 1) % 7]}, ${monthName} ${selectedDay}`;
 
   const summary =
     viewMode === 'day'
@@ -365,8 +412,8 @@ export const DailyCalendarPanel: React.FC = () => {
           dayEvents.length
         )}`
       : viewMode === 'month'
-      ? `December · ${monthEvents.length} ${eventWord(monthEvents.length)}`
-      : `Dec ${weekStart} – ${weekEnd} · ${weekEvents.length} ${eventWord(
+      ? `${monthName} · ${monthEvents.length} ${eventWord(monthEvents.length)}`
+      : `${monthShort} ${weekStart} – ${weekEnd} · ${weekEvents.length} ${eventWord(
           weekEvents.length
         )}`;
 
@@ -381,26 +428,70 @@ export const DailyCalendarPanel: React.FC = () => {
   }${visibleCount} ${eventWord(visibleCount)}`;
 
   const canGoPrev =
-    viewMode === 'day' ? selectedDay > 1 : weekStart > 1;
+    viewMode === 'month'
+      ? true
+      : viewMode === 'day'
+      ? selectedDay > 1
+      : weekStart > 1;
   const canGoNext =
-    viewMode === 'day' ? selectedDay < DAYS_IN_MONTH : weekStart < 29;
+    viewMode === 'month'
+      ? true
+      : viewMode === 'day'
+      ? selectedDay < daysInMonth
+      : weekStart + 7 <= daysInMonth;
 
   const stepBack = () => {
     setSelectedDay((prev) =>
-      clampDay(viewMode === 'day' ? prev - 1 : prev - 7)
+      Math.max(
+        1,
+        Math.min(daysInMonth, viewMode === 'day' ? prev - 1 : prev - 7)
+      )
     );
   };
 
   const stepForward = () => {
     setSelectedDay((prev) =>
-      clampDay(viewMode === 'day' ? prev + 1 : prev + 7)
+      Math.max(
+        1,
+        Math.min(daysInMonth, viewMode === 'day' ? prev + 1 : prev + 7)
+      )
     );
   };
 
-  const goToday = () => setSelectedDay(TODAY_DATE);
+  const changeMonth = (delta: number) => {
+    const next = new Date(visibleYear, visibleMonthIndex + delta, 1);
+    const nextDays = new Date(
+      next.getFullYear(),
+      next.getMonth() + 1,
+      0
+    ).getDate();
+    setVisibleMonth({ year: next.getFullYear(), month: next.getMonth() });
+    setSelectedDay((day) => Math.min(day, nextDays));
+  };
+
+  const goPrev = () => {
+    if (viewMode === 'month') {
+      changeMonth(-1);
+    } else {
+      stepBack();
+    }
+  };
+
+  const goNext = () => {
+    if (viewMode === 'month') {
+      changeMonth(1);
+    } else {
+      stepForward();
+    }
+  };
+
+  const goToday = () => {
+    setVisibleMonth({ year: TODAY_YEAR, month: TODAY_MONTH });
+    setSelectedDay(TODAY_DATE);
+  };
 
   const openAddForm = () => {
-    setDayLabel(selectedDay === TODAY_DATE ? 'Today' : `Dec ${selectedDay}`);
+    setDayLabel(isSelectedToday ? 'Today' : `${monthShort} ${selectedDay}`);
     setShowAdd(true);
   };
 
@@ -520,7 +611,7 @@ export const DailyCalendarPanel: React.FC = () => {
           type="button"
           disabled={!day.inMonth}
           onClick={() => setSelectedDay(day.num)}
-          aria-label={`Select ${WEEKDAY_LONG[idx]}, December ${day.num}`}
+          aria-label={`Select ${WEEKDAY_LONG[idx]}, ${monthName} ${day.num}`}
           aria-current={day.isToday ? 'date' : undefined}
           className={`group flex min-w-0 flex-col items-center justify-center gap-0.5 border-r border-[#18231C]/[0.04] py-1.5 transition-colors last:border-r-0 ${
             day.inMonth
@@ -792,13 +883,13 @@ export const DailyCalendarPanel: React.FC = () => {
   const renderMonthView = () => {
     const cells = Array.from({ length: 35 }, (_, idx) => {
       const dayNum = idx + 1;
-      const inMonth = dayNum <= DAYS_IN_MONTH;
+      const inMonth = dayNum <= daysInMonth;
       return {
-        num: inMonth ? dayNum : dayNum - DAYS_IN_MONTH,
+        num: inMonth ? dayNum : dayNum - daysInMonth,
         inMonth,
-        isToday: inMonth && dayNum === TODAY_DATE,
+        isToday: inMonth && isReferenceMonth && dayNum === TODAY_DATE,
         events: inMonth
-          ? filteredEvents.filter((ev) => ev.dateNum === dayNum)
+          ? eventsForVisibleMonth.filter((ev) => ev.dateNum === dayNum)
           : [],
       };
     });
@@ -831,7 +922,7 @@ export const DailyCalendarPanel: React.FC = () => {
                 key={cell.num}
                 type="button"
                 onClick={() => handleMonthDayClick(cell.num)}
-                aria-label={`Open ${WEEKDAY_LONG[(cell.num - 1) % 7]}, December ${cell.num}`}
+                aria-label={`Open ${WEEKDAY_LONG[(cell.num - 1) % 7]}, ${monthName} ${cell.num}`}
                 aria-current={cell.isToday ? 'date' : undefined}
                 className={`flex min-h-[46px] cursor-pointer flex-col overflow-hidden rounded-[8px] border p-1 text-left transition-colors duration-150 hover:border-[#CFDCCB] hover:bg-[#FAFBF7] ${
                   cell.isToday
@@ -890,10 +981,10 @@ export const DailyCalendarPanel: React.FC = () => {
           <div className="min-w-0">
             <div className="flex items-baseline gap-1.5">
               <h2 className="truncate text-[16px] font-bold tracking-tight text-[#18231C]">
-                December
+                {monthName}
               </h2>
               <span className="text-[10.5px] font-semibold text-[#6B7A70]">
-                2026
+                {visibleYear}
               </span>
             </div>
             <p className="mt-0.5 truncate text-[10.5px] font-medium tabular-nums text-[#6B7A70]">
@@ -905,19 +996,21 @@ export const DailyCalendarPanel: React.FC = () => {
 
         <div className="flex shrink-0 items-center gap-1.5">
           <div className="flex items-center rounded-[10px] border border-[#E2E7DD] bg-white/85 p-0.5 shadow-[0_1px_2px_rgba(24,35,28,0.03)]">
-            {viewMode !== 'month' && (
-              <button
-                type="button"
-                onClick={stepBack}
-                disabled={!canGoPrev}
-                aria-label={
-                  viewMode === 'day' ? 'Previous day' : 'Previous week'
-                }
-                className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-[#6B7A70] transition-colors hover:bg-[#F1F4EE] hover:text-[#18231C] disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={goPrev}
+              disabled={!canGoPrev}
+              aria-label={
+                viewMode === 'month'
+                  ? 'Previous month'
+                  : viewMode === 'day'
+                  ? 'Previous day'
+                  : 'Previous week'
+              }
+              className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-[#6B7A70] transition-colors hover:bg-[#F1F4EE] hover:text-[#18231C] disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
             <button
               type="button"
               onClick={goToday}
@@ -925,17 +1018,21 @@ export const DailyCalendarPanel: React.FC = () => {
             >
               Today
             </button>
-            {viewMode !== 'month' && (
-              <button
-                type="button"
-                onClick={stepForward}
-                disabled={!canGoNext}
-                aria-label={viewMode === 'day' ? 'Next day' : 'Next week'}
-                className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-[#6B7A70] transition-colors hover:bg-[#F1F4EE] hover:text-[#18231C] disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
-              >
-                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={goNext}
+              disabled={!canGoNext}
+              aria-label={
+                viewMode === 'month'
+                  ? 'Next month'
+                  : viewMode === 'day'
+                  ? 'Next day'
+                  : 'Next week'
+              }
+              className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-[#6B7A70] transition-colors hover:bg-[#F1F4EE] hover:text-[#18231C] disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+            >
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           </div>
 
           <Button

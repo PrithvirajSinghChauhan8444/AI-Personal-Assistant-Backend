@@ -65,6 +65,13 @@ var DefaultWorkerCapabilities = []WorkerCapability{
 			"Assign when the user asks to enable/disable an agent or worker, list agents or models, change an agent's model/temperature, toggle a tool on/off, or inspect/change assistant runtime configuration (timezone, log_level, mail watcher, default model).",
 		},
 	},
+	{
+		Name:        "github",
+		Description: "GitHub account management, repository exploration, branch & commit inspection, file/directory content retrieval, recent activity tracking, and remote code search.",
+		RoutingRules: []string{
+			"Assign when the user asks about GitHub profiles, repositories, branches, commits, recent GitHub activity, reading files/directories in a GitHub repo, or searching code on GitHub.",
+		},
+	},
 }
 
 type rawAgentConfig struct {

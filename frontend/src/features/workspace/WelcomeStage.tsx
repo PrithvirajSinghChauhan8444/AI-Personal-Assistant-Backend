@@ -2,9 +2,10 @@ import React from 'react';
 import { WELCOME_STARTERS, type StarterActionConfig } from '../../data/mockRoutines';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import { StarterCard } from './StarterCard';
+import { WeekPulseCard } from './WeekPulseCard';
 
 export const WelcomeStage: React.FC = () => {
-  const { config, submitPrompt, setActiveRoute } = useWorkspace();
+  const { config, submitPrompt } = useWorkspace();
   const firstName = config.userName.trim().split(' ')[0] || 'there';
 
   const handleSelectStarter = (item: StarterActionConfig) => {
@@ -12,8 +13,8 @@ export const WelcomeStage: React.FC = () => {
   };
 
   return (
-    <div className="me2-scroll flex min-h-0 flex-1 flex-col items-center justify-start overflow-y-auto px-4 py-4 sm:justify-center sm:px-8 sm:py-8">
-      <div className="w-full max-w-[740px] text-center">
+    <div className="me2-scroll flex min-h-0 flex-1 flex-col items-center justify-start overflow-y-auto px-4 py-4 sm:px-8 sm:py-8">
+      <div className="my-auto w-full max-w-[780px] text-center">
         <div className="relative mb-1 flex justify-center sm:mb-2">
           <div
             aria-hidden="true"
@@ -22,7 +23,7 @@ export const WelcomeStage: React.FC = () => {
           <img
             src="/mascots/pip-avatar-planner.png"
             alt="Pip, Me2's planning companion"
-            className="me2-pip-float relative h-[104px] w-[104px] object-contain sm:h-[144px] sm:w-[144px]"
+            className="me2-pip-float relative h-[96px] w-[96px] object-contain sm:h-[120px] sm:w-[120px]"
           />
         </div>
 
@@ -45,23 +46,7 @@ export const WelcomeStage: React.FC = () => {
           ))}
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs text-[#4A5068] sm:mt-5">
-          <span>Or jump to:</span>
-          <button
-            type="button"
-            onClick={() => setActiveRoute('daily')}
-            className="rounded-full border border-[#C5CAE9] bg-[#E8EAF6]/80 px-3 py-1 font-medium text-[#1A237E] transition-all hover:border-[#9FA8DA] hover:bg-[#D8DCF2] cursor-pointer"
-          >
-            Morning 60s Brief
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveRoute('approvals')}
-            className="rounded-full border border-[#C5CAE9] bg-[#E8EAF6]/80 px-3 py-1 font-medium text-[#1A237E] transition-all hover:border-[#9FA8DA] hover:bg-[#D8DCF2] cursor-pointer"
-          >
-            Review Pending Approvals
-          </button>
-        </div>
+        <WeekPulseCard />
       </div>
     </div>
   );

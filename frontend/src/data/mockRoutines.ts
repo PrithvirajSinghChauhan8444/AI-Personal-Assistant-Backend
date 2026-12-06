@@ -23,7 +23,7 @@ export const WELCOME_STARTERS: StarterActionConfig[] = [
   {
     id: 'starter-files',
     title: 'Organize & read files',
-    description: 'Sort messy Downloads, pull dates from PDFs, or summarize saved documents.',
+    description: 'Sort Downloads, pull dates from PDFs, or summarize saved documents.',
     helper: 'system',
     prompt: 'Scan my Downloads folder, group receipts and documents, and propose a safe cleanup.',
     iconName: 'folder',
@@ -32,7 +32,7 @@ export const WELCOME_STARTERS: StarterActionConfig[] = [
   {
     id: 'starter-web',
     title: 'Research & web errands',
-    description: 'Compare options across the live web, check portals, or summarize long pages.',
+    description: 'Compare live options, check portals, or summarize long pages.',
     helper: 'research',
     prompt: 'Research and compare the best budget ergonomic desk chairs under $300 with pros and cons.',
     iconName: 'compass',

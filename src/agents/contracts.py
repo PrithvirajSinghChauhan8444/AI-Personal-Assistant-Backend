@@ -15,6 +15,7 @@ class AgentType(str, Enum):
     MEMORY = "memory"
     CURIOSITY = "curiosity"
     CONFIG = "config"
+    GITHUB = "github"
     SUMMARIZER = "summarizer"
 
 
@@ -109,6 +110,7 @@ class AgentTurnResult:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     subtask_results: List[Dict[str, Any]] = field(default_factory=list)
+    skills_used: List[str] = field(default_factory=list)
 
 
 @dataclass

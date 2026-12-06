@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Plus, X } from 'lucide-react';
+import { DonutChart } from '../../components/charts/Charts';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -20,6 +21,11 @@ export const TasksWidget: React.FC<TasksWidgetProps> = ({
   const [dueLabel, setDueLabel] = useState('Today');
 
   const openTaskCount = tasks.filter((t) => !t.completed).length;
+  const completedTaskCount = tasks.length - openTaskCount;
+  const completionPercent =
+    tasks.length > 0
+      ? Math.round((completedTaskCount / tasks.length) * 100)
+      : 0;
   const visibleTasks = maxItems ? tasks.slice(0, maxItems) : tasks;
 
   const handleCreate = (e: React.FormEvent) => {
@@ -73,6 +79,28 @@ export const TasksWidget: React.FC<TasksWidgetProps> = ({
             )}
             {showAdd ? 'Close' : 'Task'}
           </Button>
+        </div>
+      </div>
+
+      <div className="mt-2.5 flex shrink-0 items-center gap-3 rounded-2xl border border-[#E2E7DD] bg-[#F7FAF5] px-3 py-2">
+        <DonutChart
+          segments={[
+            { label: 'Done', value: completedTaskCount, color: '#2F5E44' },
+            { label: 'Open', value: openTaskCount, color: '#D8E3D8' },
+          ]}
+          centerValue={`${completionPercent}%`}
+          centerLabel="done"
+          size="sm"
+          showLegend={false}
+          ariaLabel={`Task completion: ${completedTaskCount} done, ${openTaskCount} open.`}
+        />
+        <div className="min-w-0">
+          <div className="text-[11px] font-semibold text-[#18231C]">
+            Task completion
+          </div>
+          <p className="mt-0.5 text-[10.5px] tabular-nums text-[#5B6860]">
+            {completedTaskCount} done · {openTaskCount} open
+          </p>
         </div>
       </div>
 

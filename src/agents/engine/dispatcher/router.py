@@ -22,6 +22,7 @@ GO_TOOL_PREFIXES: Tuple[str, ...] = (
     "doc_",
     "audio_",
     "config_",
+    "github_",
 )
 
 

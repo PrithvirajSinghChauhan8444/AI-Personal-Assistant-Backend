@@ -17,6 +17,12 @@
     "model_override": "google:gemini-3.5-flash-lite",
     "temperature": 0.2
   },
+  "github": {
+    "config_path": "src/agents/github/github_config.json",
+    "enabled": true,
+    "model_override": "google:gemini-3.5-flash-lite",
+    "temperature": 0.1
+  },
   "manager": {
     "auto_heal_deadlocks": true,
     "description": "Layer 2 Cognitive Planner that decomposes user requests into actionable DAG task plans.",

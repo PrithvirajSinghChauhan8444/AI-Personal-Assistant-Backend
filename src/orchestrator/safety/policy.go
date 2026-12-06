@@ -212,6 +212,14 @@ func (g *Gatekeeper) registerDefaults() {
 		{"config_list_personas", "config"},
 		{"config_get_speech", "config"},
 		{"audio_speak", "system:hardware"},
+		{"github_auth_status", "github:read"},
+		{"github_get_profile", "github:read"},
+		{"github_list_repos", "github:read"},
+		{"github_get_recent_activity", "github:read"},
+		{"github_list_commits", "github:read"},
+		{"github_list_branches", "github:read"},
+		{"github_get_file_content", "github:read"},
+		{"github_search_code", "github:read"},
 	}
 	for _, t := range lowRiskTools {
 		g.RegisterPolicy(ToolPolicy{

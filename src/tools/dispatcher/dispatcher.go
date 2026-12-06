@@ -13,6 +13,7 @@ import (
 	configtools "assistant/src/tools/config"
 	"assistant/src/tools/fs"
 	"assistant/src/tools/git"
+	"assistant/src/tools/github"
 	"assistant/src/tools/hyprland"
 	"assistant/src/tools/sys"
 	"assistant/src/tools/workspace"
@@ -87,6 +88,7 @@ func RegisterAllTools(registry *tools.ToolRegistry, configDir string) error {
 	allTools = append(allTools, researchtools.GetAllTools()...)
 	allTools = append(allTools, browser.GetAllBrowserTools(nil)...)
 	allTools = append(allTools, hyprland.GetAllHyprlandTools()...)
+	allTools = append(allTools, github.GetAllTools(configDir)...)
 
 	return registerToolSlice(registry, allTools)
 }

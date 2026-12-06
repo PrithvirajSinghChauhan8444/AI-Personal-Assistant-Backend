@@ -87,6 +87,7 @@ var baseValidAgents = []string{
 	"memory",
 	"curiosity",
 	"config",
+	"github",
 	"manager",
 }
 

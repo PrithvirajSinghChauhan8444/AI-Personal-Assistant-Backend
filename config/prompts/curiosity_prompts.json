@@ -1,0 +1,11 @@
+{
+  "default": "Run Curiosity & System Audit Mode: perform a full read-only audit of my system, hardware, OS/desktop stack, directories, apps, and keybindings; save everything into the Memory Vault (system_info.md, directories.md, bindings.md, suggestions.md); give me tailored workflow suggestions; and check profile gaps so you can ask me concise questions about my personality, requirements, and expectations.",
+  "dirs": "Run Curiosity directory audit: scan my home, project, workspace, and config directories, explain what each folder is for, save directories.md to the Memory Vault, and ask me about any ambiguous folders.",
+  "apps": "Run Curiosity apps & usage audit: inspect my default apps, GUI apps, running services, installed packages, and frequent CLI commands, update system_info.md in the Memory Vault, and suggest useful workflows.",
+  "bindings": "Run Curiosity bindings audit: inspect my Hyprland keybindings, Kitty shortcuts, Zsh aliases/bindkeys, DMS configs, and tmux bindings, save bindings.md to the Memory Vault, and explain my shortcut layout.",
+  "interview": "Run Curiosity calibration interview: check my Memory Vault gaps for personality, communication style, requirements, and PC-handling expectations, summarize what you already know, and ask me crisp questions to fill any gaps.",
+  "questions": "Run Curiosity question generation: check my Memory Vault and audited system context, retrieve high-priority discovery questions about my devices, tech preferences, and workflows using curiosity_get_questions, and ask me the top questions.",
+  "devices": "Run Curiosity device audit: review devices.md in the Memory Vault, check for any uncataloged mobile phones, tablets, secondary machines, or homelab hardware based on installed tools and network hints, and ask me to catalog my device ecosystem.",
+  "tech": "Run Curiosity tech preferences audit: inspect tech_preferences.md, review installed runtimes and package managers, and ask me to define my preferred programming languages, frameworks, package tools, and coding standards.",
+  "fallback_template": "Run Curiosity & System Audit Mode focused on: %s. Save verified findings to the Memory Vault and suggest relevant workflows."
+}

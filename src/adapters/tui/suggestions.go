@@ -4,12 +4,15 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"assistant/src/skills"
 )
 
 // SuggestionEngine provides type-ahead matching for slash commands and agent mentions.
 type SuggestionEngine struct {
-	commands []SuggestionItem
-	agents   []SuggestionItem
+	baseCommands []SuggestionItem
+	commands     []SuggestionItem
+	agents       []SuggestionItem
 }
 
 // NewSuggestionEngine initializes default commands and known agent specialists.
@@ -20,17 +23,25 @@ func NewSuggestionEngine(agentIdentifiers []string) *SuggestionEngine {
 		{Token: "/audit", Title: "Audit Mode", Description: "Alias for /curiosity — audit PC, dirs, apps, bindings & expectations", Kind: KindSlashCommand},
 		{Token: "/checkpoint", Title: "Checkpoint", Description: "Save an immediate state snapshot of the active session", Kind: KindSlashCommand},
 		{Token: "/clear", Title: "Clear", Description: "Clear the conversation viewport", Kind: KindSlashCommand},
+		{Token: "/council", Title: "Extra-Deep Council", Description: "Alias for /extra-deep — parallel Research Council", Kind: KindSlashCommand},
 		{Token: "/curiosity", Title: "Curiosity Mode", Description: "Audit hardware, OS, desktop, dirs, apps & save to Memory Vault", Kind: KindSlashCommand},
 		{Token: "/daemon", Title: "Daemon Admin", Description: "Control daemons: /daemon start|stop|restart <name>", Kind: KindSlashCommand},
 		{Token: "/daemons", Title: "Daemons", Description: "List background supervisor daemons and status", Kind: KindSlashCommand},
+		{Token: "/deep", Title: "Deep Research", Description: "Iterative multi-hop research with scratchpad & saved report", Kind: KindSlashCommand},
 		{Token: "/exit", Title: "Exit", Description: "Safely restore terminal and exit session", Kind: KindSlashCommand},
+		{Token: "/extra-deep", Title: "Extra-Deep Research", Description: "Parallel Research Council (/extra-deep --agents N --time M <topic>)", Kind: KindSlashCommand},
+		{Token: "/extreme", Title: "Extra-Deep Research", Description: "Alias for /extra-deep — parallel Research Council", Kind: KindSlashCommand},
 		{Token: "/help", Title: "Help", Description: "Show available commands, agents, and keybindings", Kind: KindSlashCommand},
 		{Token: "/mails", Title: "Intercepted Mails", Description: "View emails intercepted by the background Gmail watcher daemon", Kind: KindSlashCommand},
 		{Token: "/models", Title: "Models", Description: "List available Google GenAI models and assignments", Kind: KindSlashCommand},
 		{Token: "/persona", Title: "Persona", Description: "View or switch active persona mid-chat (current, buddy, companion)", Kind: KindSlashCommand},
 		{Token: "/personas", Title: "Personas", Description: "List available assistant personas", Kind: KindSlashCommand},
+		{Token: "/quick", Title: "Quick Research", Description: "Fast single-query web lookup via @research", Kind: KindSlashCommand},
 		{Token: "/quit", Title: "Quit", Description: "Safely restore terminal and exit session", Kind: KindSlashCommand},
 		{Token: "/session", Title: "Session", Description: "Show active session ID and target agent", Kind: KindSlashCommand},
+		{Token: "/skill", Title: "Use Skill", Description: "Select or run a skill: /skill:<name> [prompt] or /skill clear", Kind: KindSlashCommand},
+		{Token: "/skills", Title: "Skills", Description: "List available SKILL.md skills", Kind: KindSlashCommand},
+		{Token: "/standard", Title: "Standard Research", Description: "Balanced multi-source verification via @research", Kind: KindSlashCommand},
 		{Token: "/status", Title: "Status", Description: "Inspect memory, goroutines, and gateway health", Kind: KindSlashCommand},
 		{Token: "/switch", Title: "Switch Agent", Description: "Focus session on an agent (e.g. /switch browser, /switch auto)", Kind: KindSlashCommand},
 		{Token: "/voice", Title: "Voice TTS", Description: "Toggle auto-speak for final responses (/voice on|off|kokoro|piper)", Kind: KindSlashCommand},
@@ -57,9 +68,34 @@ func NewSuggestionEngine(agentIdentifiers []string) *SuggestionEngine {
 	sort.Slice(agentItems, func(i, j int) bool { return agentItems[i].Token < agentItems[j].Token })
 
 	return &SuggestionEngine{
-		commands: commands,
-		agents:   agentItems,
+		baseCommands: append([]SuggestionItem(nil), commands...),
+		commands:     commands,
+		agents:       agentItems,
 	}
+}
+
+// SetSkills registers /skill:<name> autocomplete entries for discovered skills.
+func (e *SuggestionEngine) SetSkills(list []skills.Skill) {
+	merged := make([]SuggestionItem, 0, len(e.baseCommands)+len(list))
+	merged = append(merged, e.baseCommands...)
+	for _, s := range list {
+		name := strings.ToLower(strings.TrimSpace(s.Name))
+		if name == "" {
+			continue
+		}
+		desc := strings.TrimSpace(s.Description)
+		if desc == "" {
+			desc = "Run turn with skill " + name
+		}
+		merged = append(merged, SuggestionItem{
+			Token:       "/skill:" + name,
+			Title:       name,
+			Description: desc,
+			Kind:        KindSlashCommand,
+		})
+	}
+	sort.Slice(merged, func(i, j int) bool { return merged[i].Token < merged[j].Token })
+	e.commands = merged
 }
 
 // Query finds all matching items given the full input text and the cursor position.

@@ -1,0 +1,13 @@
+{
+  "search_paths": [
+    "{workspace_dir}/skills",
+    "skills",
+    "~/.claude/skills",
+    "~/.agents/skills"
+  ],
+  "disabled": [],
+  "enabled": null,
+  "inject_into_manager": true,
+  "inject_into_workers": true,
+  "max_index_skills": 40
+}

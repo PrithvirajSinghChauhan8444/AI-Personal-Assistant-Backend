@@ -61,6 +61,62 @@
       "required_capability": "research:format"
     },
     {
+      "name": "research_scratchpad",
+      "description": "Stores, reads, or clears working research notes, verified facts, and source URLs during deep research.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "research:notes"
+    },
+    {
+      "name": "research_save_report",
+      "description": "Saves a compiled markdown research report with citations to workspace/artifacts/research_reports.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "research:report"
+    },
+    {
+      "name": "swarm_init_agents",
+      "description": "Initializes a parallel swarm of N identical ResearchSubagent workers with distinct initial goals and a minimum time budget.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "research:swarm"
+    },
+    {
+      "name": "swarm_send_task",
+      "description": "Sends a new research goal, follow-up task, or reply to a specific subagent in the swarm.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "research:swarm"
+    },
+    {
+      "name": "swarm_poll_reports",
+      "description": "Polls the Lead message queue for incoming subagent reports/questions and checks elapsed time vs. min_time.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "research:swarm"
+    },
+    {
+      "name": "swarm_shutdown",
+      "description": "Signals all swarm subagents to stop, awaits clean exit, and returns all collected reports.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "research:swarm"
+    },
+    {
+      "name": "swarm_report_to_lead",
+      "description": "Sends a research report or guidance request from a subagent back to the Lead ResearchAgent.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "research:swarm"
+    },
+    {
+      "name": "swarm_poll_assignment",
+      "description": "Polls a subagent's mailbox for the next goal assignment, reply, or stop signal from Lead ResearchAgent.",
+      "risk": "LOW",
+      "execution_domain": "python_local",
+      "required_capability": "research:swarm"
+    },
+    {
       "name": "memory_search",
       "description": "Searches stored memory facts and user profile using semantic vector retrieval.",
       "risk": "LOW",

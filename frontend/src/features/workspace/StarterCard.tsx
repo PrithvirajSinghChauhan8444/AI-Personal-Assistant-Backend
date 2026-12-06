@@ -45,7 +45,7 @@ export const StarterCard: React.FC<StarterCardProps> = ({ item, onSelect }) => {
           <h3 className="text-[14px] font-semibold leading-snug text-[#12151C]">
             {item.title}
           </h3>
-          <p className="mt-0.5 text-[12.5px] leading-relaxed text-[#545B68] sm:mt-1">
+          <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-relaxed text-[#545B68] sm:mt-1">
             {item.description}
           </p>
         </div>

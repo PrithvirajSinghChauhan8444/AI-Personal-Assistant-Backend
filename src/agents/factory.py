@@ -14,6 +14,7 @@ from src.agents.browser.agent import BrowserAgent
 from src.agents.config.agent import ConfigAgent
 from src.agents.contracts import AgentType
 from src.agents.curiosity.agent import CuriosityAgent
+from src.agents.github.agent import GithubAgent
 from src.agents.manifest import find_agent_config, load_manifest, sync_control_registry
 from src.agents.memory.agent import MemoryAgent
 from src.agents.productivity.agent import ProductivityAgent
@@ -32,6 +33,7 @@ _STATIC_AGENT_CLASSES: Dict[str, type] = {
     "memory": MemoryAgent,
     "curiosity": CuriosityAgent,
     "config": ConfigAgent,
+    "github": GithubAgent,
     "summarizer": SummarizerAgent,
 }
 

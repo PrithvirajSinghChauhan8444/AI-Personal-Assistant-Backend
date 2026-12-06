@@ -1,0 +1,77 @@
+{
+  "$schema": "https://assistant.local/schemas/agent_manifest_v1.json",
+  "agent_identifier": "github",
+  "display_name": "GitHub Agent",
+  "version": "1.0.0",
+  "agent_aliases": [
+    "github",
+    "gh"
+  ],
+  "fallback_capability": "system",
+  "model": {
+    "default": "google:gemini-3.5-flash-lite",
+    "temperature": 0.1
+  },
+  "description": "GitHub account management, repository exploration, branch & commit inspection, file/directory content retrieval, recent activity tracking, and remote code search.",
+  "routing_rules": [
+    "Assign when the user asks about GitHub profiles, repositories, branches, commits, recent GitHub activity, reading files/directories in a GitHub repo, or searching code on GitHub."
+  ],
+  "tools": [
+    {
+      "name": "github_auth_status",
+      "description": "Checks whether GitHub authorization is active and valid, reporting the authenticated login, token source, and granted OAuth scopes.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_get_profile",
+      "description": "Fetches GitHub profile details (login, name, bio, public_repos, followers, following, company, location, html_url).",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_list_repos",
+      "description": "Lists GitHub repositories (public and private for the authenticated user, or public repos for a specified username).",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_get_recent_activity",
+      "description": "Retrieves recent GitHub activity events (pushes, issues, PRs, stars, repo creations), including private events when authenticated.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_list_commits",
+      "description": "Lists recent commits for a GitHub repository, with optional branch filtering and local git fallback.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_list_branches",
+      "description": "Lists all branches for a GitHub repository, merging or falling back to local branches when matching the current workspace repo.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_get_file_content",
+      "description": "Fetches the decoded contents of a file or lists items in a directory from a GitHub repository.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_search_code",
+      "description": "Searches for code inside GitHub repositories using the GitHub Search Code API.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "github:read"
+    }
+  ]
+}

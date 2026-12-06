@@ -51,6 +51,8 @@ var KnownAgentAliases = map[string]string{
 	"settings":     "config",
 	"admin":        "config",
 	"setup":        "config",
+	"github":       "github",
+	"gh":           "github",
 }
 
 // TaskRouter determines whether an inbound request follows the direct fast-path or manager coordination.

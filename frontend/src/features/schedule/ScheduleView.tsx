@@ -6,6 +6,7 @@ import { Card } from '../../components/ui/Card';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import { CalendarWidget } from '../daily/CalendarWidget';
 import { TasksWidget } from '../daily/TasksWidget';
+import { CourseWorkloadCard } from './CourseWorkloadCard';
 
 export const ScheduleView: React.FC = () => {
   const {
@@ -48,7 +49,9 @@ export const ScheduleView: React.FC = () => {
           </div>
         </header>
 
-        <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <CourseWorkloadCard assignments={assignments} />
+
+        <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
           <CalendarWidget />
           <TasksWidget />
         </div>

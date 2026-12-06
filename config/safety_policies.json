@@ -44,6 +44,12 @@
       "required_capability": "config"
     },
     {
+      "name": "github",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "github"
+    },
+    {
       "name": "config_list_agents",
       "risk": "LOW",
       "requires_interactive": false,
@@ -312,6 +318,54 @@
       "risk": "HIGH",
       "requires_interactive": true,
       "required_capability": "memory"
+    },
+    {
+      "name": "github_auth_status",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_get_profile",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_list_repos",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_get_recent_activity",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_list_commits",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_list_branches",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_get_file_content",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "github:read"
+    },
+    {
+      "name": "github_search_code",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "github:read"
     }
   ]
 }

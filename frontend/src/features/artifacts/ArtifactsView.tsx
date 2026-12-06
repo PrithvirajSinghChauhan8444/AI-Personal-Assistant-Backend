@@ -15,6 +15,7 @@ import { HelperAvatar } from '../../components/ui/HelperAvatar';
 import { SearchInput } from '../../components/ui/SearchInput';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import type { ArtifactKind } from '../../types/memory';
+import { ArtifactStorageCard } from './ArtifactStorageCard';
 
 const KIND_FILTERS: { id: 'all' | ArtifactKind; label: string }[] = [
   { id: 'all', label: 'All artifacts' },
@@ -75,6 +76,8 @@ export const ArtifactsView: React.FC = () => {
             New diagram
           </Button>
         </header>
+
+        <ArtifactStorageCard artifacts={artifacts} />
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-1.5">

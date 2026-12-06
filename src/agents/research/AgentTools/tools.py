@@ -12,37 +12,25 @@ import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from src.agents.contracts import ToolDefinition
-
-# Registry mapping: tool_name -> (ToolDefinition, Optional[Callable])
-RESEARCH_TOOLS_REGISTRY: Dict[str, Tuple[ToolDefinition, Optional[Callable]]] = {}
-
-
-def register_research_tool(
-    name: str,
-    category: str,
-    description: str,
-    risk: str = "LOW",
-    prompt_usage_tip: str = "",
-    parameters: Optional[Dict[str, Any]] = None,
-    execution_domain: str = "python_local",
-    required_capability: str = "",
-) -> Callable[[Optional[Callable]], Optional[Callable]]:
-    """Decorator to declare and register a research tool."""
-    def decorator(fn: Optional[Callable] = None) -> Optional[Callable]:
-        tool_def = ToolDefinition(
-            name=name,
-            category=category,
-            description=description,
-            risk=risk,
-            prompt_usage_tip=prompt_usage_tip,
-            parameters=parameters or {"type": "object", "properties": {}},
-            execution_domain=execution_domain,
-            required_capability=required_capability,
-        )
-        RESEARCH_TOOLS_REGISTRY[name] = (tool_def, fn)
-        return fn
-
-    return decorator
+from src.agents.research.AgentTools.registry import (
+    RESEARCH_TOOLS_REGISTRY,
+    register_research_tool,
+)
+from src.agents.research.AgentTools import scratchpad_tools as _scratchpad_tools  # noqa: F401
+from src.agents.research.AgentTools import swarm_tools as _swarm_tools  # noqa: F401
+from src.agents.research.AgentTools.scratchpad_tools import (
+    research_save_report,
+    research_scratchpad,
+    save_research_report_file,
+)
+from src.agents.research.AgentTools.swarm_tools import (
+    swarm_init_agents,
+    swarm_poll_assignment,
+    swarm_poll_reports,
+    swarm_report_to_lead,
+    swarm_send_task,
+    swarm_shutdown,
+)
 
 
 # ============================================================================
@@ -368,22 +356,57 @@ register_research_tool(
 # Dynamic Discovery & Export Functions
 # ============================================================================
 
+_LEAD_ONLY_TOOLS = {
+    "swarm_init_agents",
+    "swarm_send_task",
+    "swarm_poll_reports",
+    "swarm_shutdown",
+    "research_save_report",
+}
+_SUBAGENT_ONLY_TOOLS = {
+    "swarm_report_to_lead",
+    "swarm_poll_assignment",
+}
+
+
 def get_research_tools() -> Dict[str, Tuple[ToolDefinition, Optional[Callable]]]:
     """Returns all registered research tools with their definitions and callables."""
     return dict(RESEARCH_TOOLS_REGISTRY)
 
 
 def get_research_tool_definitions() -> List[ToolDefinition]:
-    """Returns a list of all ToolDefinition instances for the Research Agent."""
-    return [t_def for t_def, _ in RESEARCH_TOOLS_REGISTRY.values()]
+    """Returns ToolDefinition instances for the Lead ResearchAgent."""
+    return [
+        t_def
+        for name, (t_def, _) in RESEARCH_TOOLS_REGISTRY.items()
+        if name not in _SUBAGENT_ONLY_TOOLS
+    ]
 
 
 def get_research_local_handlers() -> Dict[str, Callable]:
-    """Returns all active in-process Python callable handlers for Research Agent."""
+    """Returns active in-process Python callable handlers for Lead ResearchAgent."""
     return {
         name: fn
         for name, (_, fn) in RESEARCH_TOOLS_REGISTRY.items()
-        if fn is not None
+        if fn is not None and name not in _SUBAGENT_ONLY_TOOLS
+    }
+
+
+def get_subagent_tool_definitions() -> List[ToolDefinition]:
+    """Returns ToolDefinition instances for ResearchSubagent swarm workers."""
+    return [
+        t_def
+        for name, (t_def, _) in RESEARCH_TOOLS_REGISTRY.items()
+        if name not in _LEAD_ONLY_TOOLS
+    ]
+
+
+def get_subagent_local_handlers() -> Dict[str, Callable]:
+    """Returns active in-process Python callable handlers for ResearchSubagent."""
+    return {
+        name: fn
+        for name, (_, fn) in RESEARCH_TOOLS_REGISTRY.items()
+        if fn is not None and name not in _LEAD_ONLY_TOOLS
     }
 
 

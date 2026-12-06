@@ -72,7 +72,6 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     setConfigTab,
   } = useWorkspace();
 
-  const [workspaceOpen, setWorkspaceOpen] = useState(true);
   const [systemOpen, setSystemOpen] = useState(false);
   const [helpersOpen, setHelpersOpen] = useState(true);
 
@@ -310,20 +309,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
       {/* Scrollable navigation + history */}
       <div className="me2-scroll me2-sidebar-scroll relative min-h-0 flex-1 overflow-y-auto pr-0.5">
-        {/* Workspace */}
+        {/* Primary navigation */}
         <div className="pb-2">
-          {renderCollapsibleHeader('Workspace', workspaceOpen, () =>
-            setWorkspaceOpen((prev) => !prev)
-          )}
-
-          {workspaceOpen && (
-            <nav
-              aria-label="Workspace navigation"
-              className="mt-0.5 space-y-0.5"
-            >
-              {workspaceItems.map(renderNavButton)}
-            </nav>
-          )}
+          <nav aria-label="Main navigation" className="space-y-0.5">
+            {workspaceItems.map(renderNavButton)}
+          </nav>
         </div>
 
         {/* Quick Helpers — estate-style cards with icon tiles */}
