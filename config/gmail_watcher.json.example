@@ -1,16 +1,14 @@
 {
   "enabled": true,
-  "description": "Configuration for background proactive Gmail watcher daemon (supports multiple accounts)",
+  "description": "Configuration for background proactive Gmail watcher daemon. All authenticated Google accounts are on by default; add entries below to turn specific accounts off.",
   "accounts": [
     {
-      "alias": "primary",
-      "email": "user@gmail.com",
-      "enabled": true
+      "account_email": "user@gmail.com",
+      "status": "on"
     },
     {
-      "alias": "work",
-      "email": "user@company.com",
-      "enabled": false
+      "account_email": "user@company.com",
+      "status": "off"
     }
   ]
 }

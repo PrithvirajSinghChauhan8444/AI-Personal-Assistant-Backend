@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,142 @@ type VerifiedAccountInfo struct {
 	AccountKey string
 	Email      string
 	TokenPath  string
+}
+
+// AuthenticatedAccount represents an authenticated Google account discovered from the workspace config.
+type AuthenticatedAccount struct {
+	Alias string
+	Email string
+}
+
+// ListAuthenticatedAccounts discovers all authenticated Google accounts configured for the
+// productivity agent by inspecting email-named token files (token_<email>.json),
+// google_accounts.json, and accounts.md/profile.md in ConfigDir.
+// Each returned account is guaranteed to have a non-empty, unique Email and Alias, and a token file on disk.
+func (gc *GoogleClient) ListAuthenticatedAccounts() []AuthenticatedAccount {
+	gc.mu.RLock()
+	configDir := gc.configDir
+	gc.mu.RUnlock()
+
+	if configDir == "" {
+		configDir = "config"
+	}
+
+	aliasToEmail := make(map[string]string)
+	emailToAlias := make(map[string]string)
+
+	// 1. Load alias -> email mappings from <configDir>/google_accounts.json if present.
+	googleAccountsPath := filepath.Join(configDir, "google_accounts.json")
+	if data, err := os.ReadFile(googleAccountsPath); err == nil {
+		var mapped map[string]string
+		if json.Unmarshal(data, &mapped) == nil {
+			for alias, email := range mapped {
+				cleanAlias := strings.ToLower(strings.TrimSpace(alias))
+				cleanEmail := strings.ToLower(strings.TrimSpace(email))
+				if cleanAlias != "" && strings.Contains(cleanEmail, "@") {
+					aliasToEmail[cleanAlias] = cleanEmail
+					if _, exists := emailToAlias[cleanEmail]; !exists {
+						emailToAlias[cleanEmail] = cleanAlias
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Load alias -> email mappings from accounts.md / profile.md if present.
+	if mdPath := findAccountsMarkdownPath(); mdPath != "" {
+		for alias, email := range parseAccountsMarkdown(mdPath) {
+			cleanAlias := strings.ToLower(strings.TrimSpace(alias))
+			cleanEmail := strings.ToLower(strings.TrimSpace(email))
+			if cleanAlias != "" && strings.Contains(cleanEmail, "@") {
+				if _, exists := aliasToEmail[cleanAlias]; !exists {
+					aliasToEmail[cleanAlias] = cleanEmail
+				}
+				if _, exists := emailToAlias[cleanEmail]; !exists {
+					emailToAlias[cleanEmail] = cleanAlias
+				}
+			}
+		}
+	}
+
+	discovered := make(map[string]string) // email -> alias
+
+	// 3. Scan configDir for email-named token files: token_<email>.json
+	if entries, err := os.ReadDir(configDir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if !strings.HasPrefix(name, "token_") || !strings.HasSuffix(name, ".json") {
+				continue
+			}
+			accountPart := strings.TrimSuffix(strings.TrimPrefix(name, "token_"), ".json")
+			cleanEmail := strings.ToLower(strings.TrimSpace(accountPart))
+			if !strings.Contains(cleanEmail, "@") {
+				continue
+			}
+			if info, err := entry.Info(); err != nil || info.Size() == 0 {
+				continue
+			}
+			alias := emailToAlias[cleanEmail]
+			if alias == "" {
+				alias = strings.Split(cleanEmail, "@")[0]
+			}
+			discovered[cleanEmail] = alias
+		}
+	}
+
+	// 4. Include mapped accounts from google_accounts.json / accounts.md that have a token file in configDir.
+	for alias, email := range aliasToEmail {
+		if _, exists := discovered[email]; exists {
+			continue
+		}
+		if gc.hasTokenFileOnDisk(configDir, alias, email) {
+			discovered[email] = alias
+		}
+	}
+
+	if len(discovered) == 0 {
+		return nil
+	}
+
+	emails := make([]string, 0, len(discovered))
+	for email := range discovered {
+		emails = append(emails, email)
+	}
+	sort.Strings(emails)
+
+	usedAliases := make(map[string]bool, len(emails))
+	results := make([]AuthenticatedAccount, 0, len(emails))
+	for _, email := range emails {
+		alias := discovered[email]
+		if alias == "" || usedAliases[alias] {
+			alias = email
+		}
+		usedAliases[alias] = true
+		results = append(results, AuthenticatedAccount{
+			Alias: alias,
+			Email: email,
+		})
+	}
+
+	return results
+}
+
+func (gc *GoogleClient) hasTokenFileOnDisk(configDir, alias, email string) bool {
+	candidates := []string{
+		filepath.Join(configDir, fmt.Sprintf("token_%s.json", email)),
+		filepath.Join(configDir, fmt.Sprintf("token_%s.json", sanitizeFilename(email))),
+		filepath.Join(configDir, fmt.Sprintf("token_%s.json", alias)),
+		filepath.Join(configDir, fmt.Sprintf("token_%s.json", sanitizeFilename(alias))),
+	}
+	for _, path := range candidates {
+		if info, err := os.Stat(path); err == nil && !info.IsDir() && info.Size() > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func isAutoAccount(account string) bool {

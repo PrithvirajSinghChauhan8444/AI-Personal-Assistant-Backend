@@ -131,8 +131,15 @@ var (
 // DefaultAutonomousCapabilities defines the baseline tools permitted for unattended background daemons.
 func DefaultAutonomousCapabilities() []string {
 	return []string{
+		"productivity",
+		"email",
+		"calendar",
+		"memory",
+		"research",
 		"calendar_read",
 		"calendar_list",
+		"calendar_create_event",
+		"calendar_update_event",
 		"gmail_read",
 		"gmail_list",
 		"gmail_send_draft",

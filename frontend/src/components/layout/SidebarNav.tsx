@@ -27,7 +27,15 @@ import type { NavRoute } from '../../types/navigation';
 
 interface SidebarNavProps {
   onCloseMobile?: () => void;
+  variant?: 'desktop' | 'drawer';
 }
+
+const SIDEBAR_SURFACE = {
+  desktop:
+    'border-white/75 bg-[linear-gradient(158deg,rgba(255,255,255,0.52)_0%,rgba(244,249,240,0.36)_46%,rgba(219,232,219,0.44)_100%)] shadow-[0_24px_60px_-18px_rgba(24,35,28,0.34),inset_0_1px_0_rgba(255,255,255,0.82)]',
+  drawer:
+    'border-white/80 bg-[linear-gradient(158deg,rgba(252,252,247,0.92)_0%,rgba(240,247,236,0.88)_46%,rgba(225,237,225,0.92)_100%)] shadow-[0_24px_60px_-18px_rgba(24,35,28,0.34),inset_0_1px_0_rgba(255,255,255,0.82)]',
+} as const;
 
 interface NavItemConfig {
   id: NavRoute;
@@ -42,7 +50,10 @@ interface QuickHelperConfig {
   meta: string;
 }
 
-export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
+export const SidebarNav: React.FC<SidebarNavProps> = ({
+  onCloseMobile,
+  variant = 'desktop',
+}) => {
   const {
     activeRoute,
     setActiveRoute,
@@ -240,11 +251,18 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
   };
 
   return (
-    <aside className="relative m-3 flex h-[calc(100%-1.5rem)] w-[268px] max-w-[calc(100vw-1.5rem)] shrink-0 flex-col overflow-hidden rounded-[30px] border border-white/55 bg-[linear-gradient(158deg,rgba(247,248,242,0.9)_0%,rgba(234,241,229,0.8)_46%,rgba(214,228,214,0.84)_100%)] p-3 shadow-[0_20px_48px_-16px_rgba(24,35,28,0.28)] backdrop-blur-2xl lg:w-[252px] xl:w-[272px]">
+    <aside
+      className={`relative m-3 flex h-[calc(100%-1.5rem)] w-[268px] max-w-[calc(100vw-1.5rem)] shrink-0 flex-col overflow-hidden rounded-[30px] border p-3 backdrop-blur-[30px] backdrop-brightness-[1.03] backdrop-saturate-[1.45] ${SIDEBAR_SURFACE[variant]} lg:w-[252px] xl:w-[272px]`}
+    >
       {/* Soft top light, echoing the frosted pane in the reference */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-white/55 to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-white/70 via-white/25 to-transparent"
+      />
+      {/* A faint specular bloom keeps the glass reading even over the soft canvas */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute -top-20 -left-16 h-44 w-44 rounded-full blur-3xl ${variant === 'drawer' ? 'bg-white/20' : 'bg-white/30'}`}
       />
 
       {/* Brand Header */}

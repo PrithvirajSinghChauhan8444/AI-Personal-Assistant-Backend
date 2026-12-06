@@ -98,14 +98,17 @@ export const AppShell: React.FC = () => {
       {/* Mobile & Tablet Left Navigation Drawer */}
       {mobileNavOpen && (
         <div
-          className="me2-animate-backdrop fixed inset-0 z-50 flex bg-[#12151C]/35 backdrop-blur-[2px] lg:hidden"
+          className="me2-animate-backdrop fixed inset-0 z-50 flex bg-[#12151C]/45 backdrop-blur-[3px] lg:hidden"
           onClick={() => setMobileNavOpen(false)}
         >
           <div
             className="me2-animate-drawer-left h-full"
             onClick={(e) => e.stopPropagation()}
           >
-            <SidebarNav onCloseMobile={() => setMobileNavOpen(false)} />
+            <SidebarNav
+              variant="drawer"
+              onCloseMobile={() => setMobileNavOpen(false)}
+            />
           </div>
         </div>
       )}

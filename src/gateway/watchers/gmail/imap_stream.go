@@ -56,6 +56,8 @@ func (s *TLSIMAPStream) Connect(ctx context.Context, host string) error {
 	s.conn = conn
 	s.writer = bufio.NewWriter(conn)
 	s.tp = textproto.NewReader(bufio.NewReader(conn))
+	s.tagIndex = 0
+	s.inIDLE = false
 
 	greeting, err := s.tp.ReadLine()
 	if err != nil {
@@ -180,30 +182,39 @@ func (s *TLSIMAPStream) WaitForUpdate(ctx context.Context, timeout time.Duration
 	if s.conn == nil {
 		return false, ErrNotConnected
 	}
-
-	type readResult struct {
-		line string
-		err  error
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 
-	readChan := make(chan readResult, 1)
+	if err := s.conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		return false, err
+	}
+	defer func() { _ = s.conn.SetReadDeadline(time.Time{}) }()
+
+	stopCancelWatch := make(chan struct{})
+	defer close(stopCancelWatch)
 
 	go func() {
-		line, err := s.tp.ReadLine()
-		readChan <- readResult{line: line, err: err}
+		select {
+		case <-ctx.Done():
+			_ = s.conn.SetReadDeadline(time.Now())
+		case <-stopCancelWatch:
+		}
 	}()
 
-	select {
-	case <-ctx.Done():
-		return false, ctx.Err()
-	case <-time.After(timeout):
-		return false, nil
-	case res := <-readChan:
-		if res.err != nil {
-			return false, res.err
+	line, err := s.tp.ReadLine()
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
 		}
-		return ParseMailboxUpdate(res.line), nil
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return false, nil
+		}
+		return false, err
 	}
+
+	return ParseMailboxUpdate(line), nil
 }
 
 // ExitIDLE sends DONE to terminate IDLE mode and consumes the completion line.

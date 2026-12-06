@@ -76,7 +76,7 @@ func (m *WatcherManager) Start(ctx context.Context) error {
 
 	accounts := m.discoverAccounts(ctx)
 	if len(accounts) == 0 {
-		fmt.Fprintf(os.Stderr, "ℹ️ [Gmail Watcher] No enabled accounts configured in %s; watcher idle\n", filepath.Join(m.cfg.ConfigDir, "gmail_watcher.json"))
+		fmt.Fprintf(os.Stderr, "ℹ️ [Gmail Watcher] No enabled Google accounts found (checked Google login manager in %s and overrides in %s); watcher idle\n", m.cfg.ConfigDir, filepath.Join(m.cfg.ConfigDir, "gmail_watcher.json"))
 		return nil
 	}
 
@@ -167,64 +167,70 @@ func (m *WatcherManager) recordIntercepted(email InterceptedEmail) {
 	}
 }
 
-// discoverAccounts loads watched accounts exclusively from config/gmail_watcher.json.
-// If the configuration file is missing, disabled, or contains no valid accounts,
-// no watchers are started. No fallbacks to disk tokens, global memories, or legacy files are performed.
-func (m *WatcherManager) discoverAccounts(ctx context.Context) []WatchedAccount {
-	var results []WatchedAccount
-	seen := make(map[string]bool)
+// discoverAccounts loads all authenticated Google accounts from the workspace Google login
+// manager (GoogleClient) and applies optional on/off overrides from config/gmail_watcher.json.
+// All authenticated accounts are watched ("on") by default unless explicitly turned "off".
+func (m *WatcherManager) discoverAccounts(_ context.Context) []WatchedAccount {
+	disabledEmails := make(map[string]bool)
 
 	configPath := filepath.Join(m.cfg.ConfigDir, "gmail_watcher.json")
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		return results
-	}
-
-	type AccountConfig struct {
-		Alias   string `json:"alias"`
-		Email   string `json:"email"`
-		Enabled *bool  `json:"enabled"`
-	}
-
-	type WatcherConfigFile struct {
-		Enabled  *bool           `json:"enabled"`
-		Accounts []AccountConfig `json:"accounts"`
-	}
-
-	var parsed WatcherConfigFile
-	if err := json.Unmarshal(data, &parsed); err == nil && parsed.Accounts != nil {
-		if parsed.Enabled != nil && !*parsed.Enabled {
-			return results
+	if data, err := os.ReadFile(configPath); err == nil {
+		type AccountConfig struct {
+			AccountEmail string `json:"account_email"`
+			Email        string `json:"email"`
+			Status       string `json:"status"`
+			Enabled      *bool  `json:"enabled"`
 		}
-		for _, acc := range parsed.Accounts {
-			if acc.Enabled != nil && !*acc.Enabled {
-				continue
-			}
-			alias := strings.ToLower(strings.TrimSpace(acc.Alias))
-			email := strings.ToLower(strings.TrimSpace(acc.Email))
-			if alias == "" && email != "" {
-				alias = strings.Split(email, "@")[0]
-			}
-			if alias != "" && email != "" && !seen[alias] {
-				seen[alias] = true
-				results = append(results, WatchedAccount{Alias: alias, Email: email})
-			}
-		}
-		return results
-	}
 
-	// Secondary support for flat map format in gmail_watcher.json: {"primary": "user@gmail.com"}
-	var mapped map[string]string
-	if err := json.Unmarshal(data, &mapped); err == nil && len(mapped) > 0 {
-		for alias, email := range mapped {
-			cleanAlias := strings.ToLower(strings.TrimSpace(alias))
-			cleanEmail := strings.ToLower(strings.TrimSpace(email))
-			if cleanAlias != "" && cleanEmail != "" && !seen[cleanAlias] {
-				seen[cleanAlias] = true
-				results = append(results, WatchedAccount{Alias: cleanAlias, Email: cleanEmail})
+		type WatcherConfigFile struct {
+			Enabled  *bool           `json:"enabled"`
+			Accounts []AccountConfig `json:"accounts"`
+		}
+
+		var parsed WatcherConfigFile
+		if err := json.Unmarshal(data, &parsed); err == nil {
+			if parsed.Enabled != nil && !*parsed.Enabled {
+				return nil
+			}
+			for _, acc := range parsed.Accounts {
+				email := strings.ToLower(strings.TrimSpace(acc.AccountEmail))
+				if email == "" {
+					email = strings.ToLower(strings.TrimSpace(acc.Email))
+				}
+				if email == "" {
+					continue
+				}
+
+				isOff := false
+				if status := strings.ToLower(strings.TrimSpace(acc.Status)); status != "" {
+					isOff = status == "off"
+				} else if acc.Enabled != nil {
+					isOff = !*acc.Enabled
+				}
+				disabledEmails[email] = isOff
 			}
 		}
 	}
 
+	client := m.cfg.GoogleClient
+	if client == nil {
+		client = workspace.NewGoogleClient(m.cfg.ConfigDir)
+	}
+
+	authAccounts := client.ListAuthenticatedAccounts()
+	if len(authAccounts) == 0 {
+		return nil
+	}
+
+	results := make([]WatchedAccount, 0, len(authAccounts))
+	for _, acc := range authAccounts {
+		if disabledEmails[acc.Email] {
+			continue
+		}
+		results = append(results, WatchedAccount{
+			Alias: acc.Alias,
+			Email: acc.Email,
+		})
+	}
 	return results
 }

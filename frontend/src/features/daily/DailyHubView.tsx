@@ -219,7 +219,7 @@ export const DailyHubView: React.FC = () => {
             </div>
           </div>
 
-          {/* Right Column (4 cols): Weather (Amber) + Tasks (Teal, flex-1) + Quick Routines (Triad) */}
+          {/* Right Column (4 cols): Weather postcard + Tasks (flex-1) + Quick Routines */}
           <div className="flex flex-col gap-3.5 lg:min-h-0 lg:col-span-4">
             <div className="shrink-0">
               <WeatherWidget />

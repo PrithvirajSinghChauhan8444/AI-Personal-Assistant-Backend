@@ -150,7 +150,7 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [activeRoute, setActiveRoute] = useState<NavRoute>('daily');
+  const [activeRoute, setActiveRoute] = useState<NavRoute>('home');
   const [configTab, setConfigTab] = useState<ConfigTab>('general');
   const [memoryTab, setMemoryTab] = useState<MemoryTab>('entries');
   const [historyMode, setHistoryMode] = useState<HistoryPanelMode>('compact');

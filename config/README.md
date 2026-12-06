@@ -103,33 +103,29 @@ Configure paths, limits, and runtime settings:
 
 ## 6. Proactive Gmail Watcher (`config/gmail_watcher.json`)
 
-Controls the background email watcher daemon (`-watch-mail` flag):
+Controls the background email watcher daemon (`-watch-mail` flag). By default, it automatically watches **all** authenticated Google accounts configured for the productivity agent (`config/token_<email>.json`, `config/google_accounts.json`, and `accounts.md`) using the same OAuth tokens.
+
+Use `config/gmail_watcher.json` to turn the watcher or specific accounts on or off:
 
 ```json
 {
   "enabled": true,
-  "description": "Configuration for background proactive Gmail watcher daemon (supports multiple accounts)",
+  "description": "Configuration for background proactive Gmail watcher daemon. All authenticated Google accounts are on by default; add entries below to turn specific accounts off.",
   "accounts": [
     {
-      "alias": "primary",
-      "email": "user@gmail.com",
-      "enabled": true
+      "account_email": "user@gmail.com",
+      "status": "on"
     },
     {
-      "alias": "work",
-      "email": "user@company.com",
-      "enabled": false
+      "account_email": "user@company.com",
+      "status": "off"
     }
   ]
 }
 ```
 
-- **`enabled`**: Master switch to turn the Gmail watcher daemon on or off.
-- **`accounts`**: List of monitored accounts.
-  - **`alias`**: Account identifier matching the OAuth token file (`config/token_<alias>.json` or `config/token.json`).
-  - **`email`**: The exact Gmail address associated with the OAuth token (required for XOAUTH2 SASL authentication).
-  - **`enabled`**: Whether this specific account is actively monitored.
-
-> [!NOTE]
-> The Gmail watcher strictly reads `config/gmail_watcher.json`. It does not fall back to legacy configuration files or sweep arbitrary token files on disk. Only accounts explicitly enabled in this file will be monitored.
+- **`enabled`**: Master switch to turn the Gmail watcher daemon on or off (defaults to `true` if omitted or if the file does not exist).
+- **`accounts`**: Optional per-account overrides (all authenticated accounts are `"on"` by default).
+  - **`account_email`**: The Gmail address of the authenticated account.
+  - **`status`**: `"on"` or `"off"` (defaults to `"on"`).
 

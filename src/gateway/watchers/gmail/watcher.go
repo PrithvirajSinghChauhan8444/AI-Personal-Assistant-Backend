@@ -185,6 +185,7 @@ func (w *AccountWatcher) runWatchSession(ctx context.Context) error {
 
 	w.setStatus(StatusRunning)
 	fmt.Fprintf(os.Stderr, "✅ [Gmail Watcher %s] Connected to %s (IMAP IDLE active for %s)\n", w.account.Alias, w.config.IMAPHost, account)
+	defer func() { _ = w.deps.Stream.Close() }()
 	return w.idleEventLoop(ctx)
 }
 
@@ -204,32 +205,42 @@ func (w *AccountWatcher) establishIMAP(ctx context.Context, token string) error 
 }
 
 func (w *AccountWatcher) idleEventLoop(ctx context.Context) error {
+	if err := w.deps.Stream.EnterIDLE(); err != nil {
+		return err
+	}
 	cycleStart := time.Now()
 
 	for {
 		if ctx.Err() != nil {
+			_ = w.deps.Stream.ExitIDLE()
 			return ctx.Err()
 		}
 
-		// Re-cycle connection periodically to prevent Google IMAP timeout
-		if time.Since(cycleStart) >= w.config.KeepAliveCycle {
-			_ = w.deps.Stream.ExitIDLE()
+		remaining := w.config.KeepAliveCycle - time.Since(cycleStart)
+		if remaining <= 0 {
+			if err := w.deps.Stream.ExitIDLE(); err != nil {
+				return err
+			}
 			return nil
 		}
+
+		hasUpdate, err := w.deps.Stream.WaitForUpdate(ctx, minDuration(w.config.IdleTimeout, remaining))
+		if err != nil {
+			return err
+		}
+		if !hasUpdate {
+			continue
+		}
+
+		if err := w.deps.Stream.ExitIDLE(); err != nil {
+			return err
+		}
+		w.handleMailboxUpdate(ctx)
 
 		if err := w.deps.Stream.EnterIDLE(); err != nil {
 			return err
 		}
-
-		hasUpdate, err := w.deps.Stream.WaitForUpdate(ctx, w.config.IdleTimeout)
-		if err != nil {
-			return err
-		}
-
-		if hasUpdate {
-			_ = w.deps.Stream.ExitIDLE()
-			w.handleMailboxUpdate(ctx)
-		}
+		cycleStart = time.Now()
 	}
 }
 
