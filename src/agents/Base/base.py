@@ -244,6 +244,7 @@ class BaseAgent:
         base_prompt = self.get_system_prompt()
         from src.agents.environment import compose_agent_system_prompt
 
+        channel = metadata.get("channel") if isinstance(metadata, dict) else None
         effective_prompt = compose_agent_system_prompt(
             base_prompt=base_prompt,
             agent_name=self.agent_name,
@@ -253,6 +254,7 @@ class BaseAgent:
             minimal_env=self._minimal_runtime_context,
             include_grounding=True,
             include_system_grounding=self._include_system_grounding,
+            channel=channel,
         )
 
         return ContextBuilder.build(

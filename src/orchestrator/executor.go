@@ -15,6 +15,7 @@ type TurnExecutionInput struct {
 	SessionID     string
 	TurnID        string
 	TraceID       string
+	Channel       gateway.ClientType
 	Decision      router.RouteDecision
 	Prompt        string
 	Attachments   []gateway.MediaAttachment

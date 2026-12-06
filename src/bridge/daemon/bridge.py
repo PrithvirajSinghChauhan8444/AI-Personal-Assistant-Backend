@@ -292,6 +292,9 @@ class PythonBridgeDaemon(PipeEmitterProtocol, PipeReaderProtocol):
         prompt = payload.get("prompt", "")
         history = payload.get("messages", [])
         attachments = payload.get("attachments", [])
+        raw_context = payload.get("context")
+        turn_context = raw_context if isinstance(raw_context, dict) else {}
+        channel = turn_context.get("channel")
 
         if target_agent == "echo":
             await emitter.emit_thought(frame.turn_id, "echo", f"Processing echo prompt: {prompt}")
@@ -325,7 +328,11 @@ class PythonBridgeDaemon(PipeEmitterProtocol, PipeReaderProtocol):
         if target_agent == "manager":
             from src.orchestrator.manager.manager import ManagerAgent
             mgr = ManagerAgent()
-            plan = await mgr.plan(goal=prompt, conversation_history=history)
+            plan = await mgr.plan(
+                goal=prompt,
+                context_data=turn_context or None,
+                conversation_history=history,
+            )
             import json
             plan_str = json.dumps(plan)
             return AgentTurnResult(status="success", final_response=plan_str)
@@ -343,14 +350,16 @@ class PythonBridgeDaemon(PipeEmitterProtocol, PipeReaderProtocol):
                 completion_tokens=0,
             )
 
+        from src.agents.environment import turn_channel_scope
         worker = create_agent(target_agent, config=agents_cfg)
-        return await worker.execute_turn(
-            session_id=frame.session_id,
-            turn_id=frame.turn_id,
-            prompt=prompt,
-            history=history,
-            pipe_emitter=emitter,
-            pipe_reader=reader,
-            memory_engine=self.memory_engine,
-            attachments=attachments,
-        )
+        with turn_channel_scope(channel):
+            return await worker.execute_turn(
+                session_id=frame.session_id,
+                turn_id=frame.turn_id,
+                prompt=prompt,
+                history=history,
+                pipe_emitter=emitter,
+                pipe_reader=reader,
+                memory_engine=self.memory_engine,
+                attachments=attachments,
+            )

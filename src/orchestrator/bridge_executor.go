@@ -345,15 +345,20 @@ func (b *BridgeTurnExecutor) buildStartTurnPayload(input TurnExecutionInput) *pr
 		target = "system"
 	}
 
+	turnCtx := map[string]any{
+		"trace_id": input.TraceID,
+		"trigger":  string(input.Trigger),
+	}
+	if input.Channel != "" {
+		turnCtx["channel"] = string(input.Channel)
+	}
+
 	return &protocol.StartTurnPayload{
 		TargetAgent: target,
 		Prompt:      input.Prompt,
 		Messages:    chatMessages,
 		Attachments: toProtocolAttachments(input.Attachments),
-		Context: map[string]any{
-			"trace_id": input.TraceID,
-			"trigger":  string(input.Trigger),
-		},
+		Context:     turnCtx,
 	}
 }
 

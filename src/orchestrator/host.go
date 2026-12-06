@@ -136,11 +136,17 @@ func (h *Host) ExecuteTurn(
 		StatusMsg: "Session verified. Handing turn to Layer 2 Orchestrator Controller...",
 	}
 
+	channel := req.Channel
+	if channel == "" {
+		channel = sess.Channel
+	}
+
 	// 5. Construct execution context and forward to Controller
 	turnCtx := TurnContext{
 		SessionID:           sess.SessionID,
 		TurnID:              turnID,
 		TraceID:             req.TraceID,
+		Channel:             channel,
 		Prompt:              req.Prompt,
 		Attachments:         req.Attachments,
 		TargetAgent:         targetAgent,

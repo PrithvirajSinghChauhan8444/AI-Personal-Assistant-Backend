@@ -27,6 +27,7 @@ type TurnContext struct {
 	SessionID           string
 	TurnID              string
 	TraceID             string
+	Channel             gateway.ClientType
 	Prompt              string
 	Attachments         []gateway.MediaAttachment
 	TargetAgent         string
@@ -527,11 +528,15 @@ func selectFinalResponse(plan *planner.TaskPlan, accumulated string) string {
 }
 
 func (c *Controller) planTurn(ctx context.Context, turn TurnContext) (*planner.TaskPlan, error) {
-	var contextData map[string]interface{}
+	contextData := make(map[string]interface{})
+	if turn.Channel != "" {
+		contextData["channel"] = string(turn.Channel)
+	}
 	if turn.TargetAgent != "" && turn.TargetAgent != "auto" {
-		contextData = map[string]interface{}{
-			"user_hinted_target": turn.TargetAgent,
-		}
+		contextData["user_hinted_target"] = turn.TargetAgent
+	}
+	if len(contextData) == 0 {
+		contextData = nil
 	}
 
 	plan, err := c.manager.Plan(ctx, turn.Prompt, contextData, turn.History)
@@ -785,6 +790,7 @@ func (c *Controller) executeSubTask(
 		SessionID:     turn.SessionID,
 		TurnID:        subtaskTurnID,
 		TraceID:       turn.TraceID,
+		Channel:       turn.Channel,
 		Decision:      taskDecision,
 		Prompt:        taskPrompt,
 		Attachments:   turn.Attachments,
@@ -1104,6 +1110,7 @@ func (c *Controller) runSummarizer(
 		SessionID: turn.SessionID,
 		TurnID:    summaryTurnID,
 		TraceID:   turn.TraceID,
+		Channel:   turn.Channel,
 		Decision: router.RouteDecision{
 			Type:        router.RouteFastPath,
 			TargetAgent: "summarizer",

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import contextvars
 from datetime import datetime
 import getpass
 import os
@@ -9,7 +11,29 @@ from pathlib import Path
 import platform
 import socket
 import sys
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterator, Optional
+
+
+_current_turn_channel: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "current_turn_channel",
+    default=None,
+)
+
+
+def get_current_turn_channel() -> Optional[str]:
+    """Returns the client adapter/channel for the active async turn context, if set."""
+    return _current_turn_channel.get()
+
+
+@contextmanager
+def turn_channel_scope(channel: Optional[str]) -> Iterator[None]:
+    """Binds the active client adapter/channel to the current async execution context."""
+    normalized = str(channel).strip() if channel else None
+    token = _current_turn_channel.set(normalized or None)
+    try:
+        yield
+    finally:
+        _current_turn_channel.reset(token)
 
 
 def _read_os_pretty_name() -> str:
@@ -44,6 +68,7 @@ def build_runtime_environment_context(
     session_id: Optional[str] = None,
     extra_details: Optional[Dict[str, str]] = None,
     minimal: bool = False,
+    channel: Optional[str] = None,
 ) -> str:
     """Builds a concise, authoritative self-identity and host environment block.
 
@@ -52,6 +77,7 @@ def build_runtime_environment_context(
     cfg = _load_runtime_paths()
     local_now = datetime.now().astimezone().isoformat(timespec="seconds")
     tz_cfg = cfg.get("timezone", "local")
+    effective_channel = (channel or get_current_turn_channel() or "").strip()
 
     lines = [
         "### Agent Self-Identity & Host Environment (Live Runtime):",
@@ -61,6 +87,8 @@ def build_runtime_environment_context(
         lines.append(f"- **Model**: `{model_name}`")
     if session_id:
         lines.append(f"- **Session ID**: `{session_id}`")
+    if effective_channel:
+        lines.append(f"- **Client Adapter / Channel**: `{effective_channel}`")
 
     if minimal:
         lines.append(f"- **Local Time**: `{local_now}` (configured timezone: `{tz_cfg}`)")
@@ -134,6 +162,7 @@ def compose_agent_system_prompt(
     include_grounding: bool = True,
     include_system_grounding: bool = True,
     include_persona: bool = True,
+    channel: Optional[str] = None,
 ) -> str:
     """Assembles base prompt with a separate persona section, runtime environment context, and memory grounding."""
     sections = [base_prompt.strip()] if base_prompt and base_prompt.strip() else []
@@ -157,6 +186,7 @@ def compose_agent_system_prompt(
             model_name=model_name,
             session_id=session_id,
             minimal=minimal_env,
+            channel=channel,
         )
         if env_ctx:
             sections.append(env_ctx)
