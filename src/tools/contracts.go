@@ -29,15 +29,24 @@ type ToolMetadata struct {
 	RequiredCapability string    `json:"required_capability"`
 }
 
+// MediaAttachment represents a multimodal media file returned by a tool.
+type MediaAttachment struct {
+	Path     string `json:"path,omitempty"`
+	MimeType string `json:"mime_type,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	URL      string `json:"url,omitempty"`
+}
+
 // ToolResult standardizes execution outputs across all native and external tools.
 type ToolResult struct {
-	CallID       string `json:"call_id"`
-	Stdout       string `json:"stdout"`
-	Stderr       string `json:"stderr,omitempty"`
-	ExitCode     int    `json:"exit_code"`
-	IsError      bool   `json:"is_error"`
-	DurationMs   int64  `json:"duration_ms"`
-	ArtifactPath string `json:"artifact_path,omitempty"`
+	CallID       string            `json:"call_id"`
+	Stdout       string            `json:"stdout"`
+	Stderr       string            `json:"stderr,omitempty"`
+	ExitCode     int               `json:"exit_code"`
+	IsError      bool              `json:"is_error"`
+	DurationMs   int64             `json:"duration_ms"`
+	ArtifactPath string            `json:"artifact_path,omitempty"`
+	Attachments  []MediaAttachment `json:"attachments,omitempty"`
 }
 
 // Tool represents a self-describing, natively executable capability.

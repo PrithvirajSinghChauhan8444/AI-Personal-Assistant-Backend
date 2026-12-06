@@ -54,6 +54,7 @@ func RegisterAllTools(registry *tools.ToolRegistry, configDir string) error {
 		fs.NewFsRipgrepTool(),
 		fs.NewFsShareFileTool(),
 		fs.NewDocParseTool(),
+		fs.NewMediaReadTool(),
 		fs.NewAudioTranscribeTool(),
 		fs.NewAudioSpeakToolWithConfig(configDir),
 

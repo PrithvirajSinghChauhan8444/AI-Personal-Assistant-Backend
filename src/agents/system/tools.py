@@ -317,6 +317,27 @@ SYSTEM_TOOLS: List[ToolDefinition] = _SYSTEM_READONLY_MEMORY_TOOLS + [
         },
     ),
     ToolDefinition(
+        name="media_read",
+        category="filesystem",
+        description="Unified tool to read media (images, screenshots, audio, video, PDFs) from a local file path or the system clipboard and attach it directly to the model for multimodal analysis.",
+        risk="LOW",
+        prompt_usage_tip="Use media_read instead of writing Python OCR/API scripts whenever you need to inspect an image, screenshot, or clipboard image.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "source": {
+                    "type": "string",
+                    "enum": ["auto", "file", "clipboard"],
+                    "description": "Where to read media from. 'auto' (default) reads from 'path' if provided, otherwise checks the system clipboard.",
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Path to the local media file (supports ~/ expansion). Required when source='file'.",
+                },
+            },
+        },
+    ),
+    ToolDefinition(
         name="fs_write",
         category="filesystem",
         description="Writes or overwrites a file atomically via tempfile replacement, or appends.",

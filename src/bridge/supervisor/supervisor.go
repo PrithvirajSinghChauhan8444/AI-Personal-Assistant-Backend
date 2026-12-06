@@ -374,6 +374,17 @@ func buildToolResultPayload(call protocol.ToolCallPayload, res *tools.ToolResult
 	}
 	payload.ArtifactPath = res.ArtifactPath
 	payload.IsError = res.IsError
+	if len(res.Attachments) > 0 {
+		payload.Attachments = make([]protocol.MediaAttachment, 0, len(res.Attachments))
+		for _, att := range res.Attachments {
+			payload.Attachments = append(payload.Attachments, protocol.MediaAttachment{
+				Path:     att.Path,
+				MimeType: att.MimeType,
+				Filename: att.Filename,
+				URL:      att.URL,
+			})
+		}
+	}
 	return payload
 }
 

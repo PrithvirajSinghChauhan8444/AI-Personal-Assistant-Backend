@@ -80,6 +80,7 @@ class ToolCallResult:
     output: str
     is_error: bool = False
     artifact_path: Optional[str] = None
+    attachments: List[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

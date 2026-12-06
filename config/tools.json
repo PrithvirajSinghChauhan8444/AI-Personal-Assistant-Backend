@@ -19,6 +19,7 @@
   "fs_list": true,
   "fs_ripgrep": true,
   "doc_parse": true,
+  "media_read": true,
   "audio_speak": true,
   "git_status": true,
   "git_diff": true,

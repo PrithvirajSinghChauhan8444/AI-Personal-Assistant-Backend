@@ -193,6 +193,7 @@ class PythonBridgeDaemon(PipeEmitterProtocol, PipeReaderProtocol):
                 output=str(frame.payload.get("output", "")),
                 is_error=bool(is_error),
                 artifact_path=frame.payload.get("artifact_path"),
+                attachments=list(frame.payload.get("attachments") or []),
             )
             future.set_result(res)
         else:

@@ -101,6 +101,11 @@ class OpenAIClient(BaseLLMClient):
                     "tool_call_id": msg.get("tool_call_id") or msg.get("call_id") or "",
                     "content": text,
                 })
+                if msg.get("attachments"):
+                    result.append({
+                        "role": "user",
+                        "content": build_openai_content("Media returned by tool:", msg.get("attachments")),
+                    })
                 continue
 
             entry: Dict[str, Any] = {

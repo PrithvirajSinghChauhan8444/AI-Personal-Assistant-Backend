@@ -188,6 +188,12 @@
       "required_capability": "fs_read"
     },
     {
+      "name": "media_read",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "fs_read"
+    },
+    {
       "name": "fs_list",
       "risk": "LOW",
       "requires_interactive": false,

@@ -110,13 +110,16 @@ class AnthropicClient(BaseLLMClient):
         text = str(msg.get("content", ""))
 
         if role == "tool":
+            tool_content: Any = text
+            if msg.get("attachments"):
+                tool_content = build_anthropic_content(text, msg.get("attachments"))
             return {
                 "role": "user",
                 "content": [
                     {
                         "type": "tool_result",
                         "tool_use_id": msg.get("tool_call_id") or msg.get("call_id") or "",
-                        "content": text,
+                        "content": tool_content,
                     }
                 ],
             }

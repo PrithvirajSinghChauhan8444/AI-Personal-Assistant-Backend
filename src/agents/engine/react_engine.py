@@ -378,11 +378,14 @@ class ReActEngine:
                     + f"\n\n[Output truncated: exceeded {max_output_chars} characters limit. Use targeted file/data slicing to inspect specific portions.]"
                 )
 
-            messages.append({
+            tool_msg: Dict[str, Any] = {
                 "role": "tool",
                 "tool_call_id": tool_res.call_id,
                 "content": sanitized_output,
-            })
+            }
+            if getattr(tool_res, "attachments", None):
+                tool_msg["attachments"] = list(tool_res.attachments)
+            messages.append(tool_msg)
 
             if pending_challenge:
                 break

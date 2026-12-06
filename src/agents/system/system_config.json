@@ -205,6 +205,13 @@
       "required_capability": "fs_read"
     },
     {
+      "name": "media_read",
+      "description": "Unified tool to read media (images, screenshots, audio, video, PDFs) from a local file path or the system clipboard and attach it directly to the model for multimodal analysis.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "fs_read"
+    },
+    {
       "name": "git_status",
       "description": "Retrieves git repository status, active branch, and modified files.",
       "risk": "LOW",

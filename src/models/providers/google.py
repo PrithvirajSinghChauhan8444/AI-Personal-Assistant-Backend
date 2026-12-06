@@ -220,7 +220,7 @@ class GoogleClient(BaseLLMClient):
         for msg in messages:
             parts = self._build_base_message_parts(types_module, msg, call_name_map)
             attachments = msg.get("attachments")
-            if attachments and msg.get("role", "user") != "tool":
+            if attachments:
                 media_parts = await build_google_media_parts(types_module, self._client, attachments)
                 parts.extend(media_parts)
             if parts:

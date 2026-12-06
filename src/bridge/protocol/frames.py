@@ -139,6 +139,7 @@ class ToolResultPayload:
     exit_code: int
     output: str
     artifact_path: Optional[str] = None
+    attachments: List[Dict[str, Any]] = field(default_factory=list)
     duration_ms: int = 0
     is_error: bool = False
     tool_name: Optional[str] = None
