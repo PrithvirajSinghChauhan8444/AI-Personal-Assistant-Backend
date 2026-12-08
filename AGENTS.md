@@ -57,7 +57,7 @@ See `ARCHITECTURE.md` and `PRODUCT.md` for full specifications.
 - **Sub-Modules Over Monoliths:** Keep source files focused on one cohesive responsibility (target ≤350 lines; split before exceeding ~500 lines). When a file accumulates distinct concerns (e.g., input parsing vs. slash commands vs. rendering; scanning vs. formatting vs. LLM calls; OAuth client vs. token store), split them into focused sub-modules inside a sub-package and import them into the main module.
 - **No Host/User Path Leaks:** Never hardcode local usernames, `/home/<user>/...` paths, or machine-specific roots in configs, prompts, or code. Use `{workspace_dir}`, relative paths, or `~` resolved at runtime.
 - **Explicit Error Handling:** Do not swallow errors with empty `except Exception: pass` or silent `if err != nil { return }`. Return wrapped errors in Go and log/propagate specific exceptions in Python.
-- **Safety & Secrets:** Never commit `config/.env`, `config/token*.json`, `config/credentials.json`, `not_comit/`, or `reference/`. Leave `not_comit/` and `reference/` untouched unless explicitly asked, and never leave stray `workspace/` or `.log` artifacts inside `src/`.
+- **Safety & Secrets:** Never commit `config/.env`, `config/token*.json`, `config/credentials.json`, `not_comit/`, or `reference/`. Leave `not_comit/` (except `not_comit/changelog/` for mandatory task changelogs) and `reference/` untouched unless explicitly asked, and never leave stray `workspace/` or `.log` artifacts inside `src/`.
 
 ## 5. Naming & Code Writing Standards
 
@@ -86,3 +86,13 @@ See `ARCHITECTURE.md` and `PRODUCT.md` for full specifications.
 - **Explicit Errors:** Return wrapped errors in Go (`fmt.Errorf("...: %w", err)`); catch specific exceptions and log or propagate in Python—never silently swallow failures.
 - **No Speculation (YAGNI):** Do not add unused config flags, interfaces, or wrappers without an active caller.
 - **Comments:** Explain *why* (invariants, constraints, edge cases), never *what* the code does. Delete commented-out code and step-number scaffolding. Keep docstrings concise on public APIs.
+
+## 6. Mandatory Task Changelog (`not_comit/changelog/`)
+
+- **Always Log Completed Work:** At the end of every task or feature an agent works on, it MUST create a markdown changelog file inside `not_comit/changelog/` (create the directory if it does not exist).
+- **Filename Format:** Include the date, time, and feature worked on:
+  `not_comit/changelog/YYYY-MM-DD_HH-MM_<feature-slug>.md` (e.g., `2026-12-08_14-54_agent-changelog-rule.md`).
+- **Required Contents:** Every changelog file MUST include:
+  1. **User Request (Verbatim):** The exact prompt/instructions the user gave, preserved as-is without paraphrasing.
+  2. **What Was Done:** Summary of all changes made, including affected file paths and behaviors added/updated/removed.
+  3. **How It Was Done:** Technical approach, key design decisions, and verification/test commands executed with their outcomes.
