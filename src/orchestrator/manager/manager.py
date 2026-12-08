@@ -60,9 +60,10 @@ DEFAULT_WORKER_SPECS = [
     },
     {
         "name": "productivity",
-        "description": "Personal communication, scheduling, and coursework: searching and reading Gmail, creating/updating Google Calendar events, and inspecting Google Classroom courses, assignments, and announcements.",
+        "description": "Personal communication, cloud storage, scheduling, alarms/routines, and coursework: Gmail (reading, drafting/sending with attachments, downloading attachments), Google Drive (listing, uploading, downloading, folders), Google Calendar, Google Tasks, Google Classroom, and persistent alarms, schedules, smart routines, and desktop notifications.",
         "routing_rules": [
-            "Assign for all email (Gmail) inquiries, calendar events, meeting scheduling, personal agendas, and Google Classroom coursework or announcements."
+            "Assign for all email (Gmail) inquiries, attachments, Google Drive file uploads/downloads/management, calendar events, tasks, and Google Classroom coursework, materials, or submissions.",
+            "Assign when creating, listing, updating, snoozing, dismissing, or deleting alarms, reminders, recurring schedules, or smart routines (morning briefing, assignment radar, inbox digest, break coach).",
         ],
     },
     {
@@ -316,7 +317,7 @@ class ManagerAgent:
             digest = vault.get_compact_grounding_digest(
                 include_system=True,
                 max_profile_chars=3000,
-                max_rules_chars=2000,
+                max_rules_chars=0,
                 max_system_chars=2500,
                 max_dirs_chars=2500,
                 max_bindings_chars=1200,
@@ -334,8 +335,6 @@ class ManagerAgent:
 
         # Fallback candidate locations
         candidates = [
-            Path.home() / ".config" / "ai-assistant" / "memory" / "profile.md",
-            Path.home() / ".config" / "ai-assistant" / "memory" / "core_profile.md",
             _PROJECT_ROOT / "workspace" / "Memory" / "profile.md",
             _PROJECT_ROOT / "workspace" / "Memory" / "core_profile.md",
             _PROJECT_ROOT / "Memory" / "profile.md",
@@ -443,9 +442,15 @@ class ManagerAgent:
         if context_parts:
             user_content = f"{'\n\n'.join(context_parts)}\n\n{user_content}"
 
+        client_kwargs: Dict[str, Any] = {}
+        if self._is_ollama_model():
+            client_kwargs["think"] = False
+            client_kwargs["format"] = "json"
+
         client = ModelFactory.get_client(
             model_id=self.model_id,
             temperature=self.temperature,
+            **client_kwargs,
         )
         raw_output = await client.generate(
             system_prompt=self._system_prompt,
@@ -453,6 +458,15 @@ class ManagerAgent:
         )
         parsed_plan = self._extract_and_validate_json(raw_output, goal)
         return parsed_plan
+
+    def _is_ollama_model(self) -> bool:
+        """Returns True if the configured manager model targets the local Ollama provider."""
+        lower_id = self.model_id.lower().strip()
+        if lower_id.startswith("ollama:"):
+            return True
+        if ":" not in lower_id:
+            return os.environ.get("MODEL_PROVIDER", "").lower().strip() == "ollama"
+        return False
 
     def plan_sync(
         self,
@@ -464,8 +478,8 @@ class ManagerAgent:
         return asyncio.run(self.plan(goal, context_data, conversation_history))
 
     def _extract_and_validate_json(self, raw_text: str, original_goal: str) -> Dict[str, Any]:
-        """Strips markdown fences and parses raw JSON plan conforming to schema."""
-        cleaned = raw_text.strip()
+        """Strips thinking tags / markdown fences and parses raw JSON plan conforming to schema."""
+        cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL).strip()
 
         # Remove markdown code blocks if the model included them
         if cleaned.startswith("```"):
@@ -480,6 +494,11 @@ class ManagerAgent:
         match = re.search(r"\{.*\}", cleaned, re.DOTALL)
         if match:
             cleaned = match.group(0)
+
+        if not cleaned:
+            raise ValueError(
+                f"Manager LLM ({self.model_id}) returned an empty response; cannot parse TaskPlan JSON."
+            )
 
         plan = json.loads(cleaned)
         return self._normalize_plan(plan, original_goal)

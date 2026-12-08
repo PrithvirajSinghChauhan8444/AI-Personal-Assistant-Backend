@@ -6,29 +6,14 @@ import (
 	"time"
 
 	"assistant/src/gateway"
-	"assistant/src/orchestrator/router"
-	"assistant/src/orchestrator/session"
+	"assistant/src/orchestrator/controller"
 )
 
 // TurnExecutionInput encapsulates the resolved execution context passed to an executor.
-type TurnExecutionInput struct {
-	SessionID     string
-	TurnID        string
-	TraceID       string
-	Channel       gateway.ClientType
-	Decision      router.RouteDecision
-	Prompt        string
-	Attachments   []gateway.MediaAttachment
-	History       []session.ChatMessage
-	Trigger       gateway.TriggerType
-	AllowedCaps   []string
-	HITLRequester HITLRequester
-}
+type TurnExecutionInput = controller.TurnExecutionInput
 
 // TurnExecutor defines the contract for executing cognitive turns.
-type TurnExecutor interface {
-	Execute(ctx context.Context, input TurnExecutionInput, eventCh chan<- gateway.OutboundEvent) error
-}
+type TurnExecutor = controller.TurnExecutor
 
 // StandaloneExecutor provides an in-process fallback execution when the Python bridge is not attached.
 type StandaloneExecutor struct{}

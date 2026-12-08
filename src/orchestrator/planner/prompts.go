@@ -39,9 +39,10 @@ var DefaultWorkerCapabilities = []WorkerCapability{
 	},
 	{
 		Name:        "productivity",
-		Description: "Personal communication, scheduling, and coursework: searching and reading Gmail, creating/updating Google Calendar events, and inspecting Google Classroom courses, assignments, and announcements.",
+		Description: "Personal communication, cloud storage, scheduling, alarms/routines, and coursework: Gmail (reading, drafting/sending with attachments, downloading attachments), Google Drive (listing, uploading, downloading, folders), Google Calendar, Google Tasks, Google Classroom, and persistent alarms, schedules, smart routines, and desktop notifications.",
 		RoutingRules: []string{
-			"Assign for all email (Gmail) inquiries, calendar events, meeting scheduling, personal agendas, and Google Classroom coursework or announcements.",
+			"Assign for all email (Gmail) inquiries, attachments, Google Drive file uploads/downloads/management, calendar events, tasks, and Google Classroom coursework, materials, or submissions.",
+			"Assign when creating, listing, updating, snoozing, dismissing, or deleting alarms, reminders, recurring schedules, or smart routines (morning briefing, assignment radar, inbox digest, break coach).",
 		},
 	},
 	{
@@ -252,27 +253,30 @@ func LoadCoreProfileMarkdown() string {
 			}
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		baseDirs = append(baseDirs, filepath.Join(home, ".config", "ai-assistant", "memory"))
-	}
 	baseDirs = append(baseDirs, filepath.Join("workspace", "Memory"), "Memory")
 
 	for _, dir := range baseDirs {
 		var parts []string
 		for _, spec := range []struct {
-			file     string
-			maxChars int
+			file         string
+			maxChars     int
+			rulePriority bool
 		}{
-			{"profile.md", 3000},
-			{"rules.md", 2000},
-			{"system_info.md", 2500},
-			{"directories.md", 2500},
+			{"core_profile.md", 3000, true},
+			{"rules.md", 0, false},
+			{"profile.md", 3000, true},
+			{"system_info.md", 2500, false},
+			{"directories.md", 2500, false},
 		} {
 			p := filepath.Join(dir, spec.file)
 			if content, err := os.ReadFile(p); err == nil && len(strings.TrimSpace(string(content))) > 0 {
 				text := strings.TrimSpace(string(content))
-				if len(text) > spec.maxChars {
-					text = text[:spec.maxChars] + "\n... [truncated]"
+				if spec.maxChars > 0 && len(text) > spec.maxChars {
+					if spec.rulePriority {
+						text = compactProfileWithRulePriority(text, spec.maxChars)
+					} else {
+						text = text[:spec.maxChars] + "\n... [truncated]"
+					}
 				}
 				parts = append(parts, text)
 			}
@@ -280,9 +284,89 @@ func LoadCoreProfileMarkdown() string {
 		if len(parts) > 0 {
 			return strings.Join(parts, "\n\n")
 		}
-		if content, err := os.ReadFile(filepath.Join(dir, "core_profile.md")); err == nil && len(strings.TrimSpace(string(content))) > 0 {
-			return strings.TrimSpace(string(content))
-		}
 	}
 	return ""
+}
+
+func isImperativeProfileLine(line string) bool {
+	lower := strings.ToLower(line)
+	for _, marker := range []string{"never", "always", "do not", "don't", "must", "without consent", "strictly"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func compactProfileWithRulePriority(text string, maxChars int) string {
+	type entry struct {
+		heading string
+		line    string
+	}
+	var priority, normal []entry
+	currentHeading := ""
+
+	for _, raw := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			currentHeading = trimmed
+			continue
+		}
+		if isImperativeProfileLine(trimmed) {
+			priority = append(priority, entry{heading: currentHeading, line: trimmed})
+		} else {
+			normal = append(normal, entry{heading: currentHeading, line: trimmed})
+		}
+	}
+
+	const truncNote = "\n... [truncated]"
+	budget := maxChars - len(truncNote)
+	if budget < 120 {
+		budget = maxChars
+	}
+
+	var out []string
+	used := 0
+	seen := make(map[string]bool)
+	lastHeading := ""
+	omitted := false
+
+	for _, item := range append(priority, normal...) {
+		key := strings.ToLower(item.line)
+		if seen[key] {
+			continue
+		}
+		var chunkLines []string
+		if item.heading != "" && item.heading != lastHeading {
+			chunkLines = append(chunkLines, item.heading)
+		}
+		chunkLines = append(chunkLines, item.line)
+		chunk := strings.Join(chunkLines, "\n")
+		cost := len(chunk)
+		if len(out) > 0 {
+			cost++
+		}
+		if used+cost > budget {
+			omitted = true
+			continue
+		}
+		out = append(out, chunkLines...)
+		used += cost
+		seen[key] = true
+		if item.heading != "" {
+			lastHeading = item.heading
+		}
+	}
+
+	if len(out) == 0 {
+		return text[:maxChars] + truncNote
+	}
+	res := strings.Join(out, "\n")
+	if omitted {
+		res += truncNote
+	}
+	return res
 }

@@ -12,6 +12,7 @@ import (
 	"assistant/src/bridge/protocol"
 	"assistant/src/bridge/supervisor"
 	"assistant/src/gateway"
+	"assistant/src/orchestrator/controller"
 	"assistant/src/orchestrator/session"
 )
 
@@ -36,8 +37,8 @@ func newBridgeTurnExecutorWithBridge(b turnBridge) *BridgeTurnExecutor {
 
 // Execute transmits the turn to the Python cognitive plane and streams outbound gateway events.
 func (b *BridgeTurnExecutor) Execute(ctx context.Context, input TurnExecutionInput, eventCh chan<- gateway.OutboundEvent) error {
-	if b.bridge == nil || !b.bridge.IsRunning() {
-		return fmt.Errorf("layer 4 bridge supervisor is not running")
+	if b.bridge == nil {
+		return fmt.Errorf("layer 4 bridge supervisor is not configured")
 	}
 
 	var hitlWg sync.WaitGroup
@@ -230,7 +231,7 @@ func buildToolConfirmationHandler(
 		emitPhaseChange(ctx, eventCh, input, req.ToolName, gateway.PhaseWaitingApproval,
 			fmt.Sprintf("Pausing execution. Tool %s requires human approval.", req.ToolName))
 
-		hitlReq := HITLRequest{
+		hitlReq := controller.HITLRequest{
 			SessionID:      input.SessionID,
 			TurnID:         input.TurnID,
 			ToolName:       req.ToolName,
@@ -254,7 +255,7 @@ func buildToolConfirmationHandler(
 	}
 }
 
-func requestToolDecision(ctx context.Context, requester HITLRequester, req HITLRequest) (supervisor.ToolConfirmationDecision, error) {
+func requestToolDecision(ctx context.Context, requester controller.HITLRequester, req controller.HITLRequest) (supervisor.ToolConfirmationDecision, error) {
 	if decider, ok := requester.(HITLDecisionRequester); ok {
 		resp, err := decider.RequestHITLDecision(ctx, req)
 		return supervisor.ToolConfirmationDecision{

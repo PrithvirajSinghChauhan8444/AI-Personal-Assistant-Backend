@@ -2,8 +2,8 @@ package orchestrator
 
 import (
 	"errors"
-	"sync"
 
+	"assistant/src/orchestrator/controller"
 	"assistant/src/orchestrator/planner"
 	"assistant/src/orchestrator/safety"
 	"assistant/src/orchestrator/session"
@@ -37,12 +37,16 @@ func New(cfg Config) (*Host, error) {
 	}
 
 	spill := NewArtifactSpillover(cfg.ArtifactsDir, DefaultSpilloverThresholdBytes)
+	exec := cfg.Executor
+	if exec == nil {
+		exec = NewStandaloneExecutor()
+	}
 
 	// Part 2: Real Orchestrator Controller (LLM, DAG, Safety, Workers)
-	ctrl := NewController(ControllerConfig{
+	ctrl := controller.New(controller.Config{
 		Manager:          cfg.Manager,
 		Gatekeeper:       cfg.Gatekeeper,
-		Executor:         cfg.Executor,
+		Executor:         exec,
 		Spillover:        spill,
 		PromptFilePath:   cfg.PromptFilePath,
 		AgentsConfigPath: cfg.AgentsConfigPath,
@@ -58,22 +62,4 @@ func New(cfg Config) (*Host, error) {
 	}
 
 	return host, nil
-}
-
-// stringAccumulator is a thread-safe string buffer.
-type stringAccumulator struct {
-	mu  sync.Mutex
-	buf []byte
-}
-
-func (sb *stringAccumulator) WriteString(s string) {
-	sb.mu.Lock()
-	defer sb.mu.Unlock()
-	sb.buf = append(sb.buf, s...)
-}
-
-func (sb *stringAccumulator) String() string {
-	sb.mu.Lock()
-	defer sb.mu.Unlock()
-	return string(sb.buf)
 }

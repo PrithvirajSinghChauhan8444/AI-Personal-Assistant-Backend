@@ -5,50 +5,35 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"assistant/src/gateway"
-	"assistant/src/orchestrator/planner"
+	"assistant/src/orchestrator/controller"
 	"assistant/src/orchestrator/safety"
 	"assistant/src/orchestrator/session"
 
 	"github.com/google/uuid"
 )
 
-// HITLRequest encapsulates the data needed for interactive human approval.
-type HITLRequest struct {
-	SessionID        string
-	TurnID           string
-	ToolName         string
-	Reason           string
-	ArgsJSON         string
-	RequiresSecret   bool
-	SecretPrompt     string
-	EventChan        chan<- gateway.OutboundEvent
-	SubtaskID        string
-	Plan             *planner.TaskPlan
-	CompletedOutputs map[string]string
-	TurnContext      *TurnContext
-}
-
-// HITLDecisionRequester extends HITLRequester to return the full user decision including transient secrets.
+// HITLDecisionRequester extends controller.HITLRequester to return the full user decision including transient secrets.
 type HITLDecisionRequester interface {
-	HITLRequester
-	RequestHITLDecision(ctx context.Context, req HITLRequest) (gateway.HITLResponse, error)
+	controller.HITLRequester
+	RequestHITLDecision(ctx context.Context, req controller.HITLRequest) (gateway.HITLResponse, error)
 }
 
 // Host coordinates session lifecycle, SQLite persistence, and forwards turns to the Controller.
 type Host struct {
 	store       session.Store
-	controller  *Controller
+	controller  *controller.Controller
 	pendingHITL sync.Map
 }
 
 // HostConfig holds parameters for constructing the Host.
 type HostConfig struct {
 	Store      session.Store
-	Controller *Controller
+	Controller *controller.Controller
 }
 
 // NewHost creates a new Host backed by a SQLite session store and an Orchestrator Controller.
@@ -142,7 +127,7 @@ func (h *Host) ExecuteTurn(
 	}
 
 	// 5. Construct execution context and forward to Controller
-	turnCtx := TurnContext{
+	turnCtx := controller.TurnContext{
 		SessionID:           sess.SessionID,
 		TurnID:              turnID,
 		TraceID:             req.TraceID,
@@ -160,11 +145,18 @@ func (h *Host) ExecuteTurn(
 		return err
 	}
 
+	if ctx.Err() != nil && strings.TrimSpace(assistantReply) != "" {
+		assistantReply = strings.TrimSpace(assistantReply) + "\n\n[Turn interrupted before completion]"
+	}
+
+	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer persistCancel()
+
 	// 6. Persist assistant response and update preserved working context
-	if err := h.persistAssistantResponse(ctx, sess.SessionID, turnID, assistantReply); err != nil {
+	if err := h.persistAssistantResponse(persistCtx, sess.SessionID, turnID, assistantReply); err != nil {
 		return err
 	}
-	capturePostTurnState(ctx, h.store, sess, turnID, req.Prompt, assistantReply)
+	capturePostTurnState(persistCtx, h.store, sess, turnID, req.Prompt, assistantReply)
 	return nil
 }
 
@@ -188,18 +180,18 @@ func (h *Host) prepareSessionForTurn(ctx context.Context, sess *session.Session,
 }
 
 // RequestHITL creates a persistent checkpoint in SQLite and alerts the client.
-func (h *Host) RequestHITL(ctx context.Context, req HITLRequest) (bool, error) {
+func (h *Host) RequestHITL(ctx context.Context, req controller.HITLRequest) (bool, error) {
 	resp, err := h.RequestHITLDecision(ctx, req)
 	return resp.Approved, err
 }
 
 // RequestHITLDecision creates a persistent checkpoint in SQLite, prompts the client, and returns the decision.
-func (h *Host) RequestHITLDecision(ctx context.Context, req HITLRequest) (gateway.HITLResponse, error) {
+func (h *Host) RequestHITLDecision(ctx context.Context, req controller.HITLRequest) (gateway.HITLResponse, error) {
 	requestID := fmt.Sprintf("req_%s", uuid.New().String())
 
 	turnStateJSON := fmt.Sprintf(`{"turn_id":%q,"tool_name":%q}`, req.TurnID, req.ToolName)
 	if req.Plan != nil {
-		fullState := CheckpointTurnState{
+		fullState := controller.CheckpointTurnState{
 			SessionID:        req.SessionID,
 			TurnID:           req.TurnID,
 			SubtaskID:        req.SubtaskID,
@@ -320,7 +312,7 @@ func (h *Host) ResumeFromCheckpoint(
 		return nil
 	}
 
-	var state CheckpointTurnState
+	var state controller.CheckpointTurnState
 	if err := json.Unmarshal([]byte(cp.TurnStateJSON), &state); err != nil {
 		return fmt.Errorf("failed to parse turn state from checkpoint: %w", err)
 	}
@@ -388,7 +380,9 @@ func (h *Host) persistAssistantResponse(ctx context.Context, sessionID, turnID, 
 	if content == "" {
 		return nil
 	}
-	return h.store.AppendMessage(ctx, session.ChatMessage{
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	return h.store.AppendMessage(persistCtx, session.ChatMessage{
 		SessionID: sessionID,
 		TurnID:    turnID,
 		Role:      "assistant",
