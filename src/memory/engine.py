@@ -25,7 +25,7 @@ from src.memory.storage import EpisodicMemoryStore
 from src.memory.tools import MemoryToolExecutor
 from src.models.base import BaseLLMClient
 
-DEFAULT_MEMORY_BASE_DIR = "~/.config/ai-assistant/memory"
+DEFAULT_MEMORY_BASE_DIR = "workspace/Memory"
 
 
 def resolve_memory_base_dir(base_dir: Optional[str] = None) -> str:
@@ -48,10 +48,6 @@ def resolve_memory_base_dir(base_dir: Optional[str] = None) -> str:
             )
     except Exception:
         pass
-
-    xdg_config = os.environ.get("XDG_CONFIG_HOME")
-    if xdg_config:
-        return os.path.abspath(os.path.expanduser(os.path.join(xdg_config, "ai-assistant", "memory")))
 
     return os.path.abspath(os.path.expanduser(DEFAULT_MEMORY_BASE_DIR))
 

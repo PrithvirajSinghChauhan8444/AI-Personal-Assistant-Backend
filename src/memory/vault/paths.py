@@ -25,7 +25,7 @@ def resolve_vault_dir(custom_path: Optional[str] = None) -> Path:
     except Exception:
         pass
 
-    return Path.home() / ".config" / "ai-assistant" / "memory"
+    return (Path("workspace") / "Memory").resolve()
 
 
 def safe_vault_path(root_dir: Path, relative_path: str) -> Path:

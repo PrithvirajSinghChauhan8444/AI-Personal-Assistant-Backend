@@ -26,7 +26,6 @@ func (d *EventDemuxer) Process(ev gateway.OutboundEvent) {
 	case gateway.EventTokenChunk:
 		d.state.ActiveResponse.WriteString(ev.TextDelta)
 		d.state.IsGenerating = true
-		d.state.ResponseScroll = 0
 
 	case gateway.EventThoughtChunk:
 		clean := strings.TrimSpace(ev.TextDelta)
@@ -106,7 +105,14 @@ func (d *EventDemuxer) Process(ev gateway.OutboundEvent) {
 		if ev.Subtask != nil {
 			id = ev.Subtask.SubtaskID
 		}
-		d.state.appendLogLocked("SUBTASK-FAIL", fmt.Sprintf("Failed [%s]: %s", id, ev.Error), true)
+		errMsg := ev.Error
+		if errMsg == "" && ev.Subtask != nil {
+			errMsg = ev.Subtask.Error
+		}
+		d.state.appendLogLocked("SUBTASK-FAIL", fmt.Sprintf("Failed [%s]: %s", id, errMsg), true)
+		if errMsg != "" && d.state.ErrorMessage == "" {
+			d.state.ErrorMessage = fmt.Sprintf("Subtask %s failed: %s", id, errMsg)
+		}
 
 	case gateway.EventStatusUpdate:
 		d.state.StatusMessage = ev.StatusMsg
@@ -157,6 +163,26 @@ func (d *EventDemuxer) finalizeTurn() {
 		d.state.appendMessageLocked(RoleAssistant, d.state.ActiveAgent, respText)
 	} else if d.state.ErrorMessage != "" {
 		d.state.appendMessageLocked(RoleError, d.state.ActiveAgent, d.state.ErrorMessage)
+	}
+	d.state.ActiveResponse.Reset()
+	d.state.ErrorMessage = ""
+	d.state.ResponseScroll = 0
+}
+
+// CancelActiveTurn flushes any partial response and clears generating state when a turn is cancelled.
+func (d *EventDemuxer) CancelActiveTurn() {
+	d.state.mu.Lock()
+	defer d.state.mu.Unlock()
+
+	d.state.IsGenerating = false
+	d.state.PendingHITL = nil
+	d.state.StatusMessage = ""
+
+	respText := strings.TrimSpace(d.state.ActiveResponse.String())
+	if respText != "" {
+		d.state.appendMessageLocked(RoleAssistant, d.state.ActiveAgent, respText+"\n\n_[Cancelled]_")
+	} else {
+		d.state.appendMessageLocked(RoleSystem, d.state.ActiveAgent, "_[Turn cancelled]_")
 	}
 	d.state.ActiveResponse.Reset()
 	d.state.ErrorMessage = ""

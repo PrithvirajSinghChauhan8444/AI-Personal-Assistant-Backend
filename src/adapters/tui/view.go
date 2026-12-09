@@ -587,6 +587,39 @@ func buildBorderedPane(title, rightBadge string, contentLines []string, boxWidth
 	return sb.String()
 }
 
+func renderConversationMessageLines(msg ConversationMessage, width int) []string {
+	var msgLines []string
+	switch msg.Role {
+	case RoleUser:
+		msgLines = append(msgLines, styleEmerald.Render("› You"))
+		wrapped := markdown.WrapANSI(styleText.Render(msg.Content), width)
+		msgLines = append(msgLines, strings.Split(wrapped, "\n")...)
+
+	case RoleAssistant:
+		label := "◆ Assistant"
+		if msg.Agent != "" && msg.Agent != "manager" {
+			label = "◆ @" + msg.Agent
+		}
+		msgLines = append(msgLines, styleAccent.Render(label))
+		rendered := markdown.Render(msg.Content, markdown.Options{Width: width})
+		if rendered != "" {
+			msgLines = append(msgLines, strings.Split(rendered, "\n")...)
+		}
+
+	case RoleError:
+		errLine := styleRose.Render("✖ Error: ") + msg.Content
+		wrapped := markdown.WrapANSI(errLine, width)
+		msgLines = append(msgLines, strings.Split(wrapped, "\n")...)
+
+	default: // RoleSystem
+		rendered := markdown.Render(msg.Content, markdown.Options{Width: width})
+		if rendered != "" {
+			msgLines = append(msgLines, strings.Split(rendered, "\n")...)
+		}
+	}
+	return msgLines
+}
+
 func prepareResponseLines(s *UIState, width int) []string {
 	if width < 16 {
 		width = 16
@@ -594,39 +627,15 @@ func prepareResponseLines(s *UIState, width int) []string {
 
 	var lines []string
 	if len(s.Messages) > 0 {
-		for _, msg := range s.Messages {
+		for i := range s.Messages {
 			if len(lines) > 0 {
 				lines = append(lines, "")
 			}
-			switch msg.Role {
-			case RoleUser:
-				header := styleEmerald.Render("› You")
-				lines = append(lines, header)
-				wrapped := markdown.WrapANSI(styleText.Render(msg.Content), width)
-				lines = append(lines, strings.Split(wrapped, "\n")...)
-
-			case RoleAssistant:
-				label := "◆ Assistant"
-				if msg.Agent != "" && msg.Agent != "manager" {
-					label = "◆ @" + msg.Agent
-				}
-				lines = append(lines, styleAccent.Render(label))
-				rendered := markdown.Render(msg.Content, markdown.Options{Width: width})
-				if rendered != "" {
-					lines = append(lines, strings.Split(rendered, "\n")...)
-				}
-
-			case RoleError:
-				errLine := styleRose.Render("✖ Error: ") + msg.Content
-				wrapped := markdown.WrapANSI(errLine, width)
-				lines = append(lines, strings.Split(wrapped, "\n")...)
-
-			default: // RoleSystem
-				rendered := markdown.Render(msg.Content, markdown.Options{Width: width})
-				if rendered != "" {
-					lines = append(lines, strings.Split(rendered, "\n")...)
-				}
+			if s.Messages[i].cachedWidth != width || s.Messages[i].cachedLines == nil {
+				s.Messages[i].cachedLines = renderConversationMessageLines(s.Messages[i], width)
+				s.Messages[i].cachedWidth = width
 			}
+			lines = append(lines, s.Messages[i].cachedLines...)
 		}
 	} else {
 		for _, l := range s.ConversationLines {
@@ -671,6 +680,52 @@ func prepareResponseLines(s *UIState, width int) []string {
 	return lines
 }
 
+func renderLogEntryLines(e LogEntry, width int) []string {
+	var entryLines []string
+	ts := styleMuted.Render(e.Timestamp.Format("15:04:05"))
+	catTag := formatLogCategory(e.Category, e.IsError)
+	prefix := ts + " " + catTag + " "
+	prefixW := ansi.StringWidth(prefix)
+	msgText := ansi.Strip(strings.Join(strings.Fields(e.Message), " "))
+
+	firstW := width - prefixW
+	if firstW < 10 {
+		// Narrow pane: put header on one line and wrap message below
+		entryLines = append(entryLines, ansi.Truncate(prefix, width, "…"))
+		wrapped := strings.Split(ansi.Wrap(msgText, width-2, ""), "\n")
+		for _, wl := range wrapped {
+			if e.Category == "THOUGHT" {
+				wl = styleThoughtLog.Render(wl)
+			}
+			entryLines = append(entryLines, "  "+wl)
+		}
+		return entryLines
+	}
+
+	// Wrap message: first chunk fits beside prefix, remaining chunks indent cleanly
+	firstLine := ansi.Truncate(msgText, firstW, "")
+	rest := strings.TrimSpace(strings.TrimPrefix(msgText, firstLine))
+	if e.Category == "THOUGHT" {
+		entryLines = append(entryLines, prefix+styleThoughtLog.Render(firstLine))
+	} else {
+		entryLines = append(entryLines, prefix+firstLine)
+	}
+	if rest != "" {
+		contW := width - 2
+		if contW < 8 {
+			contW = 8
+		}
+		wrapped := strings.Split(ansi.Wrap(rest, contW, ""), "\n")
+		for _, wl := range wrapped {
+			if e.Category == "THOUGHT" {
+				wl = styleThoughtLog.Render(wl)
+			}
+			entryLines = append(entryLines, "  "+wl)
+		}
+	}
+	return entryLines
+}
+
 func prepareLogLines(entries []LogEntry, width int) []string {
 	if width < 16 {
 		width = 16
@@ -679,48 +734,12 @@ func prepareLogLines(entries []LogEntry, width int) []string {
 		return []string{styleMuted.Render("No telemetry events yet.")}
 	}
 	var lines []string
-	for _, e := range entries {
-		ts := styleMuted.Render(e.Timestamp.Format("15:04:05"))
-		catTag := formatLogCategory(e.Category, e.IsError)
-		prefix := ts + " " + catTag + " "
-		prefixW := ansi.StringWidth(prefix)
-		msgText := ansi.Strip(strings.Join(strings.Fields(e.Message), " "))
-
-		firstW := width - prefixW
-		if firstW < 10 {
-			// Narrow pane: put header on one line and wrap message below
-			lines = append(lines, ansi.Truncate(prefix, width, "…"))
-			wrapped := strings.Split(ansi.Wrap(msgText, width-2, ""), "\n")
-			for _, wl := range wrapped {
-				if e.Category == "THOUGHT" {
-					wl = styleThoughtLog.Render(wl)
-				}
-				lines = append(lines, "  "+wl)
-			}
-			continue
+	for i := range entries {
+		if entries[i].cachedWidth != width || entries[i].cachedLines == nil {
+			entries[i].cachedLines = renderLogEntryLines(entries[i], width)
+			entries[i].cachedWidth = width
 		}
-
-		// Wrap message: first chunk fits beside prefix, remaining chunks indent cleanly
-		firstLine := ansi.Truncate(msgText, firstW, "")
-		rest := strings.TrimSpace(strings.TrimPrefix(msgText, firstLine))
-		if e.Category == "THOUGHT" {
-			lines = append(lines, prefix+styleThoughtLog.Render(firstLine))
-		} else {
-			lines = append(lines, prefix+firstLine)
-		}
-		if rest != "" {
-			contW := width - 2
-			if contW < 8 {
-				contW = 8
-			}
-			wrapped := strings.Split(ansi.Wrap(rest, contW, ""), "\n")
-			for _, wl := range wrapped {
-				if e.Category == "THOUGHT" {
-					wl = styleThoughtLog.Render(wl)
-				}
-				lines = append(lines, "  "+wl)
-			}
-		}
+		lines = append(lines, entries[i].cachedLines...)
 	}
 	return lines
 }

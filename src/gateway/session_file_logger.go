@@ -17,10 +17,11 @@ var safeSessionIDRegex = regexp.MustCompile(`[^a-zA-Z0-9_\-]`)
 // SessionFileLogger automatically appends formatted chronological operational logs
 // for every active session into dedicated files on disk (e.g., workspace/logs/sessions/<session_id>.log).
 type SessionFileLogger struct {
-	mu           sync.Mutex
-	baseDir      string
-	files        map[string]*os.File
-	tokenBuffers map[string]*strings.Builder
+	mu            sync.Mutex
+	baseDir       string
+	files         map[string]*os.File
+	tokenBuffers  map[string]*strings.Builder
+	activeTurnIDs map[string]string
 }
 
 // NewSessionFileLogger initializes a file session logger rooted in baseDir.
@@ -34,42 +35,27 @@ func NewSessionFileLogger(baseDir string) (*SessionFileLogger, error) {
 	}
 
 	return &SessionFileLogger{
-		baseDir:      baseDir,
-		files:        make(map[string]*os.File),
-		tokenBuffers: make(map[string]*strings.Builder),
+		baseDir:       baseDir,
+		files:         make(map[string]*os.File),
+		tokenBuffers:  make(map[string]*strings.Builder),
+		activeTurnIDs: make(map[string]string),
 	}, nil
 }
 
 // OnEvent formats and appends execution events to the respective session's log file.
-func (l *SessionFileLogger) OnEvent(ctx context.Context, ev OutboundEvent) {
-	select {
-	case <-ctx.Done():
-		return
-	default:
-	}
-
+// Logging intentionally ignores ctx cancellation so terminal/cancellation events still flush buffers.
+func (l *SessionFileLogger) OnEvent(_ context.Context, ev OutboundEvent) {
 	sessionID := sanitizeSessionID(ev.SessionID)
-	ts := ev.Timestamp
-	if ts.IsZero() {
-		ts = time.Now().UTC()
-	}
-	isoTime := ts.Format(time.RFC3339Nano)
+	isoTime := formatEventTimestamp(ev.Timestamp)
+	turnKey := rootTurnID(ev.TurnID)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	// Handle token accumulation
+	l.rotateTurnBufferIfNeededLocked(sessionID, turnKey, isoTime)
+
 	if ev.Type == EventTokenChunk {
-		buf, exists := l.tokenBuffers[sessionID]
-		if !exists {
-			buf = &strings.Builder{}
-			l.tokenBuffers[sessionID] = buf
-		}
-		if strings.EqualFold(ev.AgentName, "summarizer") && buf.Len() > 0 && !strings.Contains(buf.String(), "[Summarizer Output]") {
-			buf.Reset()
-			buf.WriteString("[Summarizer Output]\n")
-		}
-		buf.WriteString(ev.TextDelta)
+		l.appendTokenLocked(sessionID, ev.AgentName, ev.TextDelta)
 		return
 	}
 
@@ -78,6 +64,72 @@ func (l *SessionFileLogger) OnEvent(ctx context.Context, ev OutboundEvent) {
 		return
 	}
 
+	l.writeEventLocked(f, sessionID, isoTime, turnKey, ev)
+	_ = f.Sync()
+}
+
+func formatEventTimestamp(ts time.Time) string {
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	return ts.Format(time.RFC3339Nano)
+}
+
+func rootTurnID(turnID string) string {
+	trimmed := strings.TrimSpace(turnID)
+	if trimmed == "" {
+		return ""
+	}
+	if idx := strings.Index(trimmed, "_task_"); idx > 0 {
+		return trimmed[:idx]
+	}
+	return strings.TrimSuffix(trimmed, "_summarizer")
+}
+
+func (l *SessionFileLogger) rotateTurnBufferIfNeededLocked(sessionID, turnKey, isoTime string) {
+	if turnKey == "" {
+		return
+	}
+	prevTurn := l.activeTurnIDs[sessionID]
+	if prevTurn != "" && prevTurn != turnKey {
+		if buf, exists := l.tokenBuffers[sessionID]; exists && buf.Len() > 0 {
+			if f, err := l.getOrCreateFileLocked(sessionID); err == nil {
+				l.flushTokenBufferLocked(f, sessionID, isoTime, "[INTERRUPTED_RESPONSE]")
+				_ = f.Sync()
+			} else {
+				buf.Reset()
+			}
+		}
+	}
+	l.activeTurnIDs[sessionID] = turnKey
+}
+
+func (l *SessionFileLogger) appendTokenLocked(sessionID, agentName, delta string) {
+	buf, exists := l.tokenBuffers[sessionID]
+	if !exists {
+		buf = &strings.Builder{}
+		l.tokenBuffers[sessionID] = buf
+	}
+	if strings.EqualFold(agentName, "summarizer") && buf.Len() > 0 && !strings.Contains(buf.String(), "[Summarizer Output]") {
+		buf.Reset()
+		buf.WriteString("[Summarizer Output]\n")
+	}
+	buf.WriteString(delta)
+}
+
+func (l *SessionFileLogger) flushTokenBufferLocked(f *os.File, sessionID, isoTime, header string) {
+	buf, exists := l.tokenBuffers[sessionID]
+	if !exists || buf.Len() == 0 {
+		return
+	}
+	answer := strings.TrimSpace(buf.String())
+	if answer != "" {
+		fmt.Fprintf(f, "[%s] %s\n%s\n---\n", isoTime, header, answer)
+	}
+	buf.Reset()
+}
+
+func (l *SessionFileLogger) writeEventLocked(f *os.File, sessionID, isoTime, turnKey string, ev OutboundEvent) {
 	switch ev.Type {
 	case EventPhaseChange:
 		fmt.Fprintf(f, "[%s] [PHASE_CHANGE] Phase: %s | Status: %s\n", isoTime, ev.Phase, ev.StatusMsg)
@@ -144,19 +196,16 @@ func (l *SessionFileLogger) OnEvent(ctx context.Context, ev OutboundEvent) {
 			metricsStr = fmt.Sprintf("duration=%dms, in_tokens=%d, out_tokens=%d", ev.Metrics.TotalDurationMs, ev.Metrics.PromptTokens, ev.Metrics.CompletionTokens)
 		}
 		fmt.Fprintf(f, "[%s] [TURN_COMPLETE] TurnID: %s | Metrics: %s\n", isoTime, ev.TurnID, metricsStr)
-
-		// Flush accumulated final answer if present
-		if buf, exists := l.tokenBuffers[sessionID]; exists && buf.Len() > 0 {
-			answer := strings.TrimSpace(buf.String())
-			fmt.Fprintf(f, "[%s] [FINAL_RESPONSE]\n%s\n---\n", isoTime, answer)
-			buf.Reset()
-		}
+		l.flushTokenBufferLocked(f, sessionID, isoTime, "[FINAL_RESPONSE]")
+		delete(l.activeTurnIDs, sessionID)
 
 	case EventTurnError:
 		fmt.Fprintf(f, "[%s] [TURN_ERROR] TurnID: %s | Error: %s\n", isoTime, ev.TurnID, ev.Error)
+		if ev.TurnID == "" || ev.TurnID == turnKey {
+			l.flushTokenBufferLocked(f, sessionID, isoTime, "[PARTIAL_RESPONSE]")
+			delete(l.activeTurnIDs, sessionID)
+		}
 	}
-
-	_ = f.Sync()
 }
 
 // Close flushes and closes all underlying open session log files.

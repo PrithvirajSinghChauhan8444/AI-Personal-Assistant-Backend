@@ -257,6 +257,13 @@ class BaseAgent:
             channel=channel,
         )
 
+        from src.agents.engine.loop_guard import resolve_max_iterations
+
+        effective_max_iterations = resolve_max_iterations(
+            explicit_max=max_iterations,
+            configured_max=self._max_iterations,
+        )
+
         return ContextBuilder.build(
             session_id=session_id,
             turn_id=turn_id,
@@ -265,7 +272,7 @@ class BaseAgent:
             system_prompt=effective_prompt,
             tools=self.get_tools(),
             history=history,
-            max_iterations=max_iterations if max_iterations is not None else self._max_iterations,
+            max_iterations=effective_max_iterations,
             base_metadata=self._metadata,
             override_metadata=metadata,
             local_handlers=local_handlers,

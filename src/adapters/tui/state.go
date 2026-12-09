@@ -21,10 +21,12 @@ const (
 
 // ConversationMessage stores a structured conversation turn for width-aware Markdown rendering.
 type ConversationMessage struct {
-	Role      ConversationRole
-	Agent     string
-	Content   string
-	Timestamp time.Time
+	Role        ConversationRole
+	Agent       string
+	Content     string
+	Timestamp   time.Time
+	cachedWidth int
+	cachedLines []string
 }
 
 // UIState is the central synchronized state for the TUI adapter.

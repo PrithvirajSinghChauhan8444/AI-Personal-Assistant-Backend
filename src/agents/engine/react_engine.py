@@ -8,6 +8,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from src.agents.contracts import (
+    DEFAULT_MAX_ITERATIONS,
     AgentContext,
     AgentTurnResult,
     MemoryEngineProtocol,
@@ -19,6 +20,7 @@ from src.agents.contracts import (
     ToolExecutionDomain,
     WorkerExecutionSnapshot,
 )
+from src.agents.engine.loop_guard import LoopFailureTracker, resolve_max_iterations
 from src.agents.engine.tool_dispatcher import ToolDispatcher
 from src.models.base import BaseLLMClient
 from src.models.types import ToolCallChunk
@@ -71,7 +73,7 @@ def get_worker_snapshot(worker_id: str) -> WorkerExecutionSnapshot:
         turn_id=entry.get("turn_id", ""),
         is_running=entry.get("is_running", False),
         current_iteration=entry.get("current_iteration", 0),
-        max_iterations=entry.get("max_iterations", 10),
+        max_iterations=entry.get("max_iterations", DEFAULT_MAX_ITERATIONS),
         active_tool=entry.get("active_tool"),
         elapsed_ms=elapsed_ms,
         total_tool_calls=entry.get("total_tool_calls", 0),
@@ -208,12 +210,13 @@ class ReActEngine:
                 )
             except Exception:
                 pass
+        effective_max_iterations = resolve_max_iterations(ctx.max_iterations)
         _active_workers[worker_id] = {
             "turn_id": ctx.turn_id,
             "is_running": True,
             "start_time": time.perf_counter(),
             "current_iteration": 0,
-            "max_iterations": ctx.max_iterations,
+            "max_iterations": effective_max_iterations,
             "active_tool": None,
             "total_tool_calls": 0,
             "tokens_streamed": 0,
@@ -226,12 +229,14 @@ class ReActEngine:
         )
 
         tool_schemas = [t.to_dict() for t in effective_tools] if effective_tools else None
+        tracker = LoopFailureTracker()
         iterations = 0
         total_tool_calls = 0
+        executed_tools: List[str] = []
         latest_text = ""
 
         try:
-            while ctx.max_iterations <= 0 or iterations < ctx.max_iterations:
+            while iterations < effective_max_iterations:
                 iterations += 1
                 if worker_id in _active_workers:
                     _active_workers[worker_id]["current_iteration"] = iterations
@@ -256,6 +261,24 @@ class ReActEngine:
                         except Exception:
                             pass
 
+                    if not latest_text.strip():
+                        if executed_tools:
+                            summary = f"Completed tool execution ({', '.join(dict.fromkeys(executed_tools))})."
+                            return AgentTurnResult(
+                                status="success",
+                                final_response=summary,
+                                iterations_used=iterations,
+                                tool_calls_executed=total_tool_calls,
+                                skills_used=skills_used,
+                            )
+                        return AgentTurnResult(
+                            status="error",
+                            final_response="Execution error: model returned an empty response with no text or tool calls.",
+                            iterations_used=iterations,
+                            tool_calls_executed=total_tool_calls,
+                            skills_used=skills_used,
+                        )
+
                     return AgentTurnResult(
                         status="success",
                         final_response=latest_text,
@@ -266,10 +289,11 @@ class ReActEngine:
 
                 tool_intents = self._parse_tool_intents(tool_chunks)
                 total_tool_calls += len(tool_intents)
+                executed_tools.extend(i.tool_name for i in tool_intents if i.tool_name)
 
                 self._record_assistant_turn(messages, step_text, tool_intents)
                 challenge = await self._execute_and_record_tools(
-                    ctx, messages, tool_intents, skills_used=skills_used
+                    ctx, messages, tool_intents, skills_used=skills_used, tracker=tracker
                 )
 
                 # 2A: Human-in-the-Loop (HITL) Termination Guardrail
@@ -293,7 +317,7 @@ class ReActEngine:
                         pass
 
             incomplete_notice = (
-                f"[INCOMPLETE: max_iterations_reached ({iterations}/{ctx.max_iterations})] "
+                f"[INCOMPLETE: max_iterations_reached ({iterations}/{effective_max_iterations})] "
                 "The agent hit the iteration limit before finishing the task."
             )
             final_msg = f"{incomplete_notice}\n\n{latest_text}" if latest_text.strip() else incomplete_notice
@@ -431,6 +455,7 @@ class ReActEngine:
         messages: List[Dict[str, Any]],
         intents: List[ToolCallIntent],
         skills_used: Optional[List[str]] = None,
+        tracker: Optional[LoopFailureTracker] = None,
     ) -> Optional[Dict[str, Any]]:
         worker_id = (ctx.agent_type.value if hasattr(ctx.agent_type, "value") else str(ctx.agent_type)).lower()
         pending_challenge: Optional[Dict[str, Any]] = None
@@ -511,6 +536,16 @@ class ReActEngine:
                     sanitized_output[:max_output_chars]
                     + f"\n\n[Output truncated: exceeded {max_output_chars} characters limit. Use targeted file/data slicing to inspect specific portions.]"
                 )
+
+            if tracker is not None:
+                advisory = tracker.record_and_advise(intent.tool_name, intent.arguments, tool_res)
+                if advisory:
+                    sanitized_output = f"{sanitized_output}\n\n{advisory}" if sanitized_output else advisory
+                    if hasattr(self.pipe_emitter, "emit_thought"):
+                        try:
+                            await self.pipe_emitter.emit_thought(ctx.turn_id, worker_id, advisory)
+                        except Exception:
+                            pass
 
             tool_msg: Dict[str, Any] = {
                 "role": "tool",

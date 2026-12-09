@@ -20,10 +20,13 @@ type FsListArgs struct {
 }
 
 type FileEntry struct {
-	Path     string    `json:"path"`
-	IsDir    bool      `json:"is_dir"`
-	Size     int64     `json:"size"`
-	Modified time.Time `json:"modified"`
+	Path          string    `json:"path"`
+	IsDir         bool      `json:"is_dir"`
+	IsSymlink     bool      `json:"is_symlink,omitempty"`
+	SymlinkTarget string    `json:"symlink_target,omitempty"`
+	BrokenLink    bool      `json:"broken_link,omitempty"`
+	Size          int64     `json:"size"`
+	Modified      time.Time `json:"modified"`
 }
 
 type FsListTool struct{}
@@ -128,12 +131,7 @@ func collectEntries(root string, recursive bool, maxDepth int) ([]FileEntry, err
 			return nil
 		}
 
-		entries = append(entries, FileEntry{
-			Path:     relPath,
-			IsDir:    d.IsDir(),
-			Size:     info.Size(),
-			Modified: info.ModTime(),
-		})
+		entries = append(entries, buildFileEntry(relPath, currentPath, d, info))
 
 		return nil
 	})
@@ -141,8 +139,48 @@ func collectEntries(root string, recursive bool, maxDepth int) ([]FileEntry, err
 	return entries, err
 }
 
+func buildFileEntry(relPath, fullPath string, d fs.DirEntry, info os.FileInfo) FileEntry {
+	entry := FileEntry{
+		Path:     relPath,
+		IsDir:    d.IsDir(),
+		Size:     info.Size(),
+		Modified: info.ModTime(),
+	}
+	if d.Type()&os.ModeSymlink == 0 {
+		return entry
+	}
+
+	entry.IsSymlink = true
+	if target, err := os.Readlink(fullPath); err == nil {
+		entry.SymlinkTarget = target
+	}
+	targetInfo, statErr := os.Stat(fullPath)
+	if statErr != nil {
+		entry.BrokenLink = true
+		return entry
+	}
+	entry.IsDir = targetInfo.IsDir()
+	return entry
+}
+
 func formatSingleEntry(path string, info os.FileInfo) string {
 	return fmt.Sprintf("FILE\t%8d\t%s\t%s", info.Size(), info.ModTime().Format("2006-01-02 15:04"), path)
+}
+
+func formatEntryType(e FileEntry) string {
+	if e.IsSymlink {
+		if e.BrokenLink {
+			return "LINK(BAD)"
+		}
+		if e.IsDir {
+			return "LINK->DIR"
+		}
+		return "LINK->FILE"
+	}
+	if e.IsDir {
+		return "DIR"
+	}
+	return "FILE"
 }
 
 func formatEntriesTable(entries []FileEntry) string {
@@ -151,16 +189,16 @@ func formatEntriesTable(entries []FileEntry) string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("%-5s\t%-10s\t%-16s\t%s\n", "TYPE", "SIZE", "MODIFIED", "PATH"))
-	sb.WriteString(strings.Repeat("-", 60) + "\n")
+	sb.WriteString(fmt.Sprintf("%-10s\t%-10s\t%-16s\t%s\n", "TYPE", "SIZE", "MODIFIED", "PATH"))
+	sb.WriteString(strings.Repeat("-", 64) + "\n")
 
 	for _, e := range entries {
-		typeStr := "FILE"
-		if e.IsDir {
-			typeStr = "DIR"
-		}
 		modStr := e.Modified.Format("2006-01-02 15:04")
-		sb.WriteString(fmt.Sprintf("%-5s\t%10d\t%s\t%s\n", typeStr, e.Size, modStr, e.Path))
+		displayPath := e.Path
+		if e.IsSymlink && e.SymlinkTarget != "" {
+			displayPath = fmt.Sprintf("%s -> %s", e.Path, e.SymlinkTarget)
+		}
+		sb.WriteString(fmt.Sprintf("%-10s\t%10d\t%s\t%s\n", formatEntryType(e), e.Size, modStr, displayPath))
 	}
 
 	return sb.String()

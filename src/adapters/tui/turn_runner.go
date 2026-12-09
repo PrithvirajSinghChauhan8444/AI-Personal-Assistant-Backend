@@ -139,11 +139,9 @@ func (a *TUIAdapter) consumeTurnStream(ctx context.Context, eventCh <-chan gatew
 	for {
 		select {
 		case <-ctx.Done():
-			a.state.mu.Lock()
-			a.state.IsGenerating = false
-			a.state.PendingHITL = nil
-			a.state.StatusMessage = ""
-			a.state.mu.Unlock()
+			if a.demuxer != nil {
+				a.demuxer.CancelActiveTurn()
+			}
 			a.triggerRedraw()
 			return
 		case ev, ok := <-eventCh:

@@ -84,6 +84,9 @@ class ToolCallResult:
     attachments: List[Dict[str, Any]] = field(default_factory=list)
 
 
+DEFAULT_MAX_ITERATIONS = 12
+
+
 @dataclass
 class AgentContext:
     """Execution context and constraints for an autonomous agent turn."""
@@ -94,7 +97,7 @@ class AgentContext:
     system_prompt: str
     conversation_history: List[Dict[str, Any]] = field(default_factory=list)
     available_tools: List[ToolDefinition] = field(default_factory=list)
-    max_iterations: int = 0
+    max_iterations: int = DEFAULT_MAX_ITERATIONS
     metadata: Dict[str, Any] = field(default_factory=dict)
     local_handlers: Dict[str, Any] = field(default_factory=dict)
     attachments: List[Dict[str, Any]] = field(default_factory=list)
