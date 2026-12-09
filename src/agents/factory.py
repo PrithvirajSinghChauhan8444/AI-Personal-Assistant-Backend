@@ -76,6 +76,17 @@ def _resolve_agent_name(agent_type: Union[AgentType, str]) -> str:
     return str(agent_type).lower().strip()
 
 
+def _extract_thinking_kwargs(agent_cfg: Dict[str, Any], override_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """Collects optional thinking overrides from agent or model_override config."""
+    thinking_kwargs: Dict[str, Any] = {}
+    for key in ("thinking", "thinking_budget", "thinking_level", "include_thoughts"):
+        if key in override_dict:
+            thinking_kwargs[key] = override_dict[key]
+        elif key in agent_cfg:
+            thinking_kwargs[key] = agent_cfg[key]
+    return thinking_kwargs
+
+
 def _resolve_model_client(
     agent_name: str,
     config: Optional[Dict[str, Any]] = None,
@@ -104,8 +115,9 @@ def _resolve_model_client(
     model_name = override_model or agent_cfg.get("model") or default_model
     temp_val = override_dict.get("temperature") or agent_cfg.get("temperature")
     temperature = float(temp_val) if temp_val is not None else default_temp
+    thinking_kwargs = _extract_thinking_kwargs(agent_cfg, override_dict)
 
-    return ModelFactory.get_client(model_id=model_name, temperature=temperature)
+    return ModelFactory.get_client(model_id=model_name, temperature=temperature, **thinking_kwargs)
 
 
 def _load_agent_class(agent_name: str) -> Optional[type]:
@@ -157,6 +169,11 @@ def create_agent(
     kwargs: Dict[str, Any] = {"model_client": model_client}
     if tool_dispatcher is not None and "tool_dispatcher" in sig.parameters:
         kwargs["tool_dispatcher"] = tool_dispatcher
+    agent_cfg = (config or {}).get(agent_name, {})
+    raw_max_iter = agent_cfg.get("max_iterations") if isinstance(agent_cfg, dict) else None
+    accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    if isinstance(raw_max_iter, int) and raw_max_iter > 0 and ("max_iterations" in sig.parameters or accepts_kwargs):
+        kwargs["max_iterations"] = raw_max_iter
 
     return agent_cls(**kwargs)
 

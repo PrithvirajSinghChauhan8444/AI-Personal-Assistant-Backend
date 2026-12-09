@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"assistant/src/models/genai"
+	"assistant/src/models/ollama"
 	"assistant/src/tools"
 	"assistant/src/tools/fs"
 )
@@ -33,6 +34,7 @@ type Gateway struct {
 	activeAgents  map[string]string // sessionID -> activeAgent
 	switchHooks   map[string]SessionSwitchHook
 	modelService  *genai.ModelService
+	ollamaService *ollama.ModelService
 	speechMu      sync.Mutex
 	speechTool    tools.Tool
 }
@@ -46,9 +48,10 @@ func NewGateway(handler TurnHandler) (*Gateway, error) {
 		handler:      handler,
 		hub:          NewObserverHub(),
 		activeAgents: make(map[string]string),
-		switchHooks:  make(map[string]SessionSwitchHook),
-		modelService: genai.NewModelService(""),
-		speechTool:   fs.NewAudioSpeakTool(),
+		switchHooks:   make(map[string]SessionSwitchHook),
+		modelService:  genai.NewModelService(""),
+		ollamaService: ollama.NewModelService(""),
+		speechTool:    fs.NewAudioSpeakTool(),
 	}
 	gw.queue = NewPriorityTurnQueue(gw.runTurnPipeline)
 	gw.queue.Start(context.Background())
@@ -141,12 +144,57 @@ func (g *Gateway) GetModelService() *genai.ModelService {
 	return g.modelService
 }
 
-// ListAvailableModels retrieves available models via google.golang.org/genai.
-func (g *Gateway) ListAvailableModels(ctx context.Context, forceRefresh bool) ([]genai.ModelInfo, error) {
-	if g.modelService == nil {
-		return nil, errors.New("genai model service not initialized")
+// GetOllamaService returns the attached local Ollama model service.
+func (g *Gateway) GetOllamaService() *ollama.ModelService {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.ollamaService
+}
+
+// ListAvailableOllamaModels retrieves locally installed models from Ollama (/api/tags).
+func (g *Gateway) ListAvailableOllamaModels(ctx context.Context, forceRefresh bool) ([]ollama.ModelInfo, error) {
+	if g.ollamaService == nil {
+		return nil, errors.New("ollama model service not initialized")
 	}
-	return g.modelService.ListModels(ctx, forceRefresh)
+	return g.ollamaService.ListModels(ctx, forceRefresh)
+}
+
+// ListAvailableModels retrieves available models from Google GenAI and local Ollama.
+func (g *Gateway) ListAvailableModels(ctx context.Context, forceRefresh bool) ([]genai.ModelInfo, error) {
+	var combined []genai.ModelInfo
+	var errs []error
+
+	if g.modelService != nil {
+		genaiModels, err := g.modelService.ListModels(ctx, forceRefresh)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("genai: %w", err))
+		} else {
+			combined = append(combined, genaiModels...)
+		}
+	}
+
+	if g.ollamaService != nil {
+		ollamaModels, err := g.ollamaService.ListModels(ctx, forceRefresh)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("ollama: %w", err))
+		} else {
+			for _, om := range ollamaModels {
+				combined = append(combined, genai.ModelInfo{
+					Name:        "ollama:" + om.Name,
+					DisplayName: om.DisplayName,
+					Description: om.Description,
+				})
+			}
+		}
+	}
+
+	if len(combined) == 0 && len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	if len(combined) == 0 && g.modelService == nil && g.ollamaService == nil {
+		return nil, errors.New("no model service initialized")
+	}
+	return combined, nil
 }
 
 // IsQuotaExceeded checks if an error message indicates rate limit or quota exhaustion (HTTP 429).

@@ -9,6 +9,12 @@ from uuid import uuid4
 
 from ..base import BaseLLMClient
 from ..multimodal import build_google_media_parts
+from ..runtime_config import (
+    load_fallback_model_names,
+    load_models_settings,
+    parse_thinking_kwargs,
+    resolve_thinking_options,
+)
 from ..types import (
     AuthenticationError,
     ModelEngineError,
@@ -35,25 +41,14 @@ class GoogleClient(BaseLLMClient):
         if not self.api_key:
             raise AuthenticationError("GEMINI_API_KEY is not configured in environment or client.")
 
-        from google import genai
-        self._client = genai.Client(api_key=self.api_key)
+        self._client = self._build_client()
 
+        models_cfg = load_models_settings()
         if fallback_models is None:
-            fallbacks: List[str] = []
-            try:
-                from src.agents.factory import load_system_config
-                sys_cfg = load_system_config()
-                raw_fallbacks = sys_cfg.get("models", {}).get("fallback_models", [])
-                for fb in raw_fallbacks:
-                    fb_clean = fb.split(":")[-1].strip()
-                    if fb_clean and fb_clean not in fallbacks:
-                        fallbacks.append(fb_clean)
-            except Exception:
-                pass
-            if not fallbacks:
-                fallbacks = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"]
-            fallback_models = fallbacks
+            fallbacks = load_fallback_model_names(models_cfg)
+            fallback_models = fallbacks or ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"]
         self.fallback_models = fallback_models
+        self.thinking = resolve_thinking_options(parse_thinking_kwargs(kwargs), models_cfg=models_cfg)
 
     async def stream_chat(
         self,
@@ -65,21 +60,30 @@ class GoogleClient(BaseLLMClient):
         from google.genai import types
 
         formatted_contents = await self._format_messages_async(types, messages)
-        config = self._build_config(types, system_prompt, tools)
-
         models_to_try = self._candidate_models()
 
         for attempt_idx, candidate_model in enumerate(models_to_try):
             streamed_any_chunks = False
+            emitted_payload = False
+            last_finish_reason = None
+            block_reason = None
             try:
-                response_stream = await self._client.aio.models.generate_content_stream(
-                    model=candidate_model,
-                    contents=formatted_contents,
-                    config=config,
+                response_stream = await asyncio.wait_for(
+                    self._open_model_stream(
+                        types, candidate_model, formatted_contents, system_prompt, tools
+                    ),
+                    timeout=self.timeout_seconds,
                 )
 
-                async for chunk in response_stream:
+                async for chunk in _iter_stream_with_timeout(response_stream, self.timeout_seconds):
+                    pf = getattr(chunk, "prompt_feedback", None)
+                    if pf and getattr(pf, "block_reason", None):
+                        block_reason = getattr(pf, "block_reason", None)
+
                     for candidate in getattr(chunk, "candidates", []) or []:
+                        finish_reason = getattr(candidate, "finish_reason", None)
+                        if finish_reason:
+                            last_finish_reason = finish_reason
                         content = getattr(candidate, "content", None)
                         if not content or not getattr(content, "parts", None):
                             continue
@@ -91,12 +95,14 @@ class GoogleClient(BaseLLMClient):
                                 yield StreamChunk(thought=part.text)
                             elif getattr(part, "text", None):
                                 streamed_any_chunks = True
+                                emitted_payload = True
                                 yield StreamChunk(text_delta=part.text)
 
                             # Extract function/tool call intents
                             function_call = getattr(part, "function_call", None)
                             if function_call:
                                 streamed_any_chunks = True
+                                emitted_payload = True
                                 call_id = getattr(function_call, "id", None) or f"call_{uuid4().hex[:12]}"
                                 tool_name = getattr(function_call, "name", "")
                                 args_dict = dict(getattr(function_call, "args", {}) or {})
@@ -123,10 +129,14 @@ class GoogleClient(BaseLLMClient):
                                 completion_tokens=completion_tokens,
                             )
 
-                # Successful stream completion
-                return
+                if emitted_payload:
+                    return
+                raise ModelEngineError(
+                    _format_empty_response_error(candidate_model, last_finish_reason, block_reason)
+                )
 
             except Exception as exc:
+                self._reset_client_if_connection_error(exc)
                 if self._is_recoverable_error(exc) and not streamed_any_chunks and attempt_idx + 1 < len(models_to_try):
                     next_model = models_to_try[attempt_idx + 1]
                     sys.stderr.write(
@@ -153,18 +163,18 @@ class GoogleClient(BaseLLMClient):
             user_message["attachments"] = attachments
         messages = [user_message]
         formatted_contents = await self._format_messages_async(types, messages)
-        config = self._build_config(types, system_prompt, tools)
         models_to_try = self._candidate_models()
 
         for attempt_idx, candidate_model in enumerate(models_to_try):
             text_parts: List[str] = []
             try:
-                response_stream = await self._client.aio.models.generate_content_stream(
-                    model=candidate_model,
-                    contents=formatted_contents,
-                    config=config,
+                response_stream = await asyncio.wait_for(
+                    self._open_model_stream(
+                        types, candidate_model, formatted_contents, system_prompt, tools
+                    ),
+                    timeout=self.timeout_seconds,
                 )
-                async for chunk in response_stream:
+                async for chunk in _iter_stream_with_timeout(response_stream, self.timeout_seconds):
                     for candidate in getattr(chunk, "candidates", []) or []:
                         content = getattr(candidate, "content", None)
                         if not content or not getattr(content, "parts", None):
@@ -174,6 +184,7 @@ class GoogleClient(BaseLLMClient):
                                 text_parts.append(part.text)
                 return "".join(text_parts)
             except Exception as exc:
+                self._reset_client_if_connection_error(exc)
                 if self._is_recoverable_error(exc) and attempt_idx + 1 < len(models_to_try):
                     next_model = models_to_try[attempt_idx + 1]
                     sys.stderr.write(
@@ -185,6 +196,26 @@ class GoogleClient(BaseLLMClient):
                 self._handle_exception(exc)
         return ""
 
+    def _build_client(self) -> Any:
+        """Constructs a Gemini SDK client configured with request timeouts."""
+        from google import genai
+        from google.genai import types
+
+        timeout_ms = int(max(float(self.timeout_seconds), 1.0) * 1000)
+        return genai.Client(
+            api_key=self.api_key,
+            http_options=types.HttpOptions(timeout=timeout_ms),
+        )
+
+    def _reset_client_if_connection_error(self, exc: Exception) -> None:
+        """Discards pooled HTTP connections after a timeout or transport failure."""
+        if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+            self._client = self._build_client()
+            return
+        err_msg = str(exc).lower()
+        if any(tok in err_msg for tok in ("timeout", "timed out", "connecterror", "connection", "reset", "closed", "broken pipe")):
+            self._client = self._build_client()
+
     def _candidate_models(self) -> List[str]:
         """Returns the ordered list of primary and fallback model names."""
         models_to_try = [self.model_name]
@@ -195,7 +226,9 @@ class GoogleClient(BaseLLMClient):
 
     @staticmethod
     def _is_recoverable_error(exc: Exception) -> bool:
-        """Returns True if the exception represents a transient quota or server error."""
+        """Returns True if the exception represents a transient quota, server, timeout, or empty-stream error."""
+        if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+            return True
         err_msg = str(exc).lower()
         return (
             "429" in err_msg
@@ -210,6 +243,12 @@ class GoogleClient(BaseLLMClient):
             or "504" in err_msg
             or "bad gateway" in err_msg
             or "gateway timeout" in err_msg
+            or "empty response" in err_msg
+            or "timeout" in err_msg
+            or "timed out" in err_msg
+            or "connecterror" in err_msg
+            or "connection reset" in err_msg
+            or "remoteprotocolerror" in err_msg
         )
 
     async def _format_messages_async(self, types_module: Any, messages: List[Dict[str, Any]]) -> List[Any]:
@@ -302,13 +341,94 @@ class GoogleClient(BaseLLMClient):
             part_kwargs["thought_signature"] = bytes(raw_signature)
         return types_module.Part(**part_kwargs)
 
-    def _build_config(self, types_module: Any, system_prompt: str, tools: Optional[List[Dict[str, Any]]]) -> Any:
-        """Constructs GenerateContentConfig with temperature and optional system instruction."""
+    async def _open_model_stream(
+        self,
+        types_module: Any,
+        candidate_model: str,
+        formatted_contents: List[Any],
+        system_prompt: str,
+        tools: Optional[List[Dict[str, Any]]],
+    ) -> Any:
+        """Opens a Gemini stream, retrying without thinking_config if unsupported by the model."""
+        config = self._build_config(types_module, system_prompt, tools, include_thinking=True)
+        try:
+            return await self._client.aio.models.generate_content_stream(
+                model=candidate_model,
+                contents=formatted_contents,
+                config=config,
+            )
+        except Exception as exc:
+            if getattr(config, "thinking_config", None) is not None and self._is_unsupported_thinking_error(exc):
+                fallback_config = self._build_config(types_module, system_prompt, tools, include_thinking=False)
+                return await self._client.aio.models.generate_content_stream(
+                    model=candidate_model,
+                    contents=formatted_contents,
+                    config=fallback_config,
+                )
+            raise
+
+    @staticmethod
+    def _is_unsupported_thinking_error(exc: Exception) -> bool:
+        """Returns True if Gemini rejected thinking_config for the target model."""
+        err_msg = str(exc).lower()
+        if "thinking" not in err_msg:
+            return False
+        return (
+            "400" in err_msg
+            or "invalid" in err_msg
+            or "not supported" in err_msg
+            or "unsupported" in err_msg
+        )
+
+    def _build_thinking_config(self, types_module: Any) -> Any:
+        """Constructs ThinkingConfig from resolved options, or None if disabled/unset."""
+        if self.thinking.enabled is False:
+            return None
+
+        has_explicit = any(
+            v is not None
+            for v in (
+                self.thinking.enabled,
+                self.thinking.include_thoughts,
+                self.thinking.budget,
+                self.thinking.level,
+            )
+        )
+        if not has_explicit:
+            return None
+
+        tc_kwargs: Dict[str, Any] = {
+            "include_thoughts": True if self.thinking.include_thoughts is None else self.thinking.include_thoughts,
+        }
+        if self.thinking.budget is not None:
+            tc_kwargs["thinking_budget"] = self.thinking.budget
+        elif self.thinking.level is not None:
+            thinking_level_enum = getattr(types_module, "ThinkingLevel", None)
+            if thinking_level_enum is not None and hasattr(thinking_level_enum, self.thinking.level):
+                tc_kwargs["thinking_level"] = getattr(thinking_level_enum, self.thinking.level)
+            else:
+                tc_kwargs["thinking_level"] = self.thinking.level
+
+        return types_module.ThinkingConfig(**tc_kwargs)
+
+    def _build_config(
+        self,
+        types_module: Any,
+        system_prompt: str,
+        tools: Optional[List[Dict[str, Any]]],
+        include_thinking: bool = True,
+    ) -> Any:
+        """Constructs GenerateContentConfig with temperature, thinking, and optional system instruction."""
         config_kwargs: Dict[str, Any] = {
             "temperature": self.temperature,
         }
         if system_prompt:
             config_kwargs["system_instruction"] = system_prompt
+
+        if include_thinking:
+            thinking_cfg = self._build_thinking_config(types_module)
+            if thinking_cfg is not None:
+                config_kwargs["thinking_config"] = thinking_cfg
 
         if tools:
             declarations: List[Dict[str, Any]] = []
@@ -318,10 +438,10 @@ class GoogleClient(BaseLLMClient):
                     declarations.append({
                         "name": fn.get("name"),
                         "description": fn.get("description"),
-                        "parameters": fn.get("parameters"),
+                        "parameters": _sanitize_schema_enums(fn.get("parameters")),
                     })
                 elif "name" in t:
-                    declarations.append(t)
+                    declarations.append(_sanitize_schema_enums(t))
             if declarations:
                 config_kwargs["tools"] = [types_module.Tool(function_declarations=declarations)]
 
@@ -331,9 +451,56 @@ class GoogleClient(BaseLLMClient):
         """Categorizes and re-raises provider-specific errors into standard typed exceptions."""
         if isinstance(exc, ModelEngineError):
             raise exc
-        err_msg = str(exc).lower()
+        if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+            raise ProviderConnectionError(
+                f"Gemini streaming error: {type(exc).__name__} (timed out after {self.timeout_seconds}s)"
+            ) from exc
+        detail = str(exc).strip() or type(exc).__name__
+        err_msg = detail.lower()
         if "429" in err_msg or "quota" in err_msg or "resource_exhausted" in err_msg:
-            raise QuotaExceededError(f"Gemini quota exceeded: {exc}") from exc
+            raise QuotaExceededError(f"Gemini quota exceeded: {detail}") from exc
         if "401" in err_msg or "403" in err_msg or "api_key" in err_msg or "permission" in err_msg:
-            raise AuthenticationError(f"Gemini authentication failed: {exc}") from exc
-        raise ProviderConnectionError(f"Gemini streaming error: {exc}") from exc
+            raise AuthenticationError(f"Gemini authentication failed: {detail}") from exc
+        raise ProviderConnectionError(f"Gemini streaming error: {detail}") from exc
+
+
+async def _iter_stream_with_timeout(
+    response_stream: Any,
+    chunk_timeout: float,
+) -> AsyncIterator[Any]:
+    """Yields chunks from an async response stream, failing if any chunk stalls beyond chunk_timeout."""
+    iterator = response_stream.__aiter__()
+    while True:
+        try:
+            chunk = await asyncio.wait_for(iterator.__anext__(), timeout=chunk_timeout)
+        except StopAsyncIteration:
+            return
+        yield chunk
+
+
+def _format_empty_response_error(model_name: str, finish_reason: Any, block_reason: Any) -> str:
+    """Formats a clear diagnostic when Gemini ends a stream without text or tool calls."""
+    details: List[str] = []
+    if finish_reason:
+        details.append(f"finish_reason={finish_reason}")
+    if block_reason:
+        details.append(f"block_reason={block_reason}")
+    suffix = f" ({', '.join(details)})" if details else ""
+    return f"Gemini model '{model_name}' returned an empty response with no text or tool calls{suffix}."
+
+
+def _sanitize_schema_enums(node: Any) -> Any:
+    """Strips empty string entries from JSON schema enum lists so Gemini never rejects them with 400."""
+    if isinstance(node, list):
+        return [_sanitize_schema_enums(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    cleaned: Dict[str, Any] = {}
+    for k, v in node.items():
+        if k == "enum" and isinstance(v, list):
+            non_empty = [item for item in v if not (isinstance(item, str) and item == "")]
+            if non_empty:
+                cleaned[k] = non_empty
+            continue
+        cleaned[k] = _sanitize_schema_enums(v)
+    return cleaned

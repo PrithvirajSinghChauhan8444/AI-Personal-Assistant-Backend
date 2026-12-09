@@ -2,25 +2,25 @@
   "browser": {
     "config_path": "src/agents/browser/browser_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash-lite",
+    "model_override": "google:gemini-3.1-flash-lite",
     "temperature": 0.2
   },
   "config": {
     "config_path": "src/agents/config/config_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash-lite",
+    "model_override": "google:gemini-3.1-flash-lite",
     "temperature": 0.1
   },
   "curiosity": {
     "config_path": "src/agents/curiosity/curiosity_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash-lite",
+    "model_override": "google:gemini-3.1-flash-lite",
     "temperature": 0.2
   },
   "github": {
     "config_path": "src/agents/github/github_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash-lite",
+    "model_override": "google:gemini-3.1-flash-lite",
     "temperature": 0.1
   },
   "manager": {
@@ -28,32 +28,32 @@
     "description": "Layer 2 Cognitive Planner that decomposes user requests into actionable DAG task plans.",
     "enabled": true,
     "max_parallel_workers": 4,
-    "model": "google:gemini-3.5-flash-lite",
+    "model": "google:gemini-3.1-flash-lite",
     "temperature": 0.1
   },
   "memory": {
     "config_path": "src/agents/memory/memory_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash-lite"
+    "model_override": "google:gemini-3.1-flash-lite"
   },
   "productivity": {
     "config_path": "src/agents/productivity/productivity_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash-lite"
+    "model_override": "google:gemini-3.1-flash-lite"
   },
   "research": {
     "config_path": "src/agents/research/research_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash-lite"
+    "model_override": "google:gemini-3.1-flash-lite"
   },
   "summarizer": {
     "config_path": "src/agents/summarizer/summarizer_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash-lite"
+    "model_override": "google:gemini-3.1-flash-lite"
   },
   "system": {
     "config_path": "src/agents/system/system_config.json",
     "enabled": true,
-    "model_override": "google:gemini-3.5-flash-lite"
+    "model_override": "google:gemini-3.1-flash-lite"
   }
 }
