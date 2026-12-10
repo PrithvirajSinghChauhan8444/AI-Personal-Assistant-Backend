@@ -44,6 +44,7 @@ WORKSPACE_SCOPES = [
     "https://www.googleapis.com/auth/drive",
     "https://www.googleapis.com/auth/classroom.courses.readonly",
     "https://www.googleapis.com/auth/classroom.coursework.me",
+    "https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly",
     "https://www.googleapis.com/auth/classroom.announcements.readonly",
     "https://www.googleapis.com/auth/userinfo.email",
 ]
@@ -88,10 +89,8 @@ def _find_accounts_markdown() -> Optional[Path]:
             except Exception:
                 pass
 
-    # 3. Standard user home and workspace paths
-    home = Path.home()
+    # 3. Standard workspace paths
     candidates.extend([
-        home / ".config" / "ai-assistant" / "memory" / "accounts.md",
         Path("workspace/Memory/accounts.md"),
         Path("Memory/accounts.md"),
         Path("config/accounts.md"),
@@ -711,7 +710,7 @@ def authenticate_account(
             print("❌ Authentication failed: could not verify email address from token.", file=sys.stderr)
             sys.exit(1)
 
-        target_md = md_path or (Path.home() / ".config" / "ai-assistant" / "memory" / "accounts.md")
+        target_md = md_path or Path("workspace/Memory/accounts.md")
 
         # --- VERIFICATION STEP ---
         # Case 1: An explicit email was expected and matched

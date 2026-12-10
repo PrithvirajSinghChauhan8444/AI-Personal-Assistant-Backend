@@ -7,7 +7,8 @@ and master indexing.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+import re
+from typing import List, Optional, Tuple
 
 from src.memory.profiles.atomic_file import atomic_write_text
 from src.memory.vault.indexer import VaultIndexer
@@ -25,6 +26,25 @@ from src.memory.vault.templates import (
     DEFAULT_SYSTEM_INFO_MD,
     DEFAULT_TECH_PREFERENCES_MD,
     DEFAULT_WORKFLOWS_MD,
+)
+
+# Preference bullets that express an obligation outrank ordinary profile facts when the
+# profile must be compacted; otherwise an explicit "never do X" rule can be truncated away.
+_IMPERATIVE_MARKERS = (
+    "never",
+    "always",
+    "do not",
+    "don't",
+    "must",
+    "only",
+    "without consent",
+    "strictly",
+)
+_PROFILE_BULLET_PREFIXES = ("- ", "* ", "• ")
+_PROFILE_LINE_CHAR_LIMIT = 220
+_IMPERATIVE_PATTERN = re.compile(
+    r"\b(?:" + "|".join(re.escape(marker) for marker in _IMPERATIVE_MARKERS) + r")\b",
+    re.IGNORECASE,
 )
 
 
@@ -162,7 +182,7 @@ class VaultManager:
     @staticmethod
     def _truncate_block(text: str, max_chars: int, file_hint: str) -> str:
         cleaned = text.strip()
-        if not cleaned or len(cleaned) <= max_chars:
+        if not cleaned or max_chars <= 0 or len(cleaned) <= max_chars:
             return cleaned
         cutoff = cleaned.rfind("\n", 0, max_chars)
         if cutoff < max_chars // 2:
@@ -171,6 +191,89 @@ class VaultManager:
             cleaned[:cutoff].rstrip()
             + f"\n... [truncated; call memory_read(file=\"{file_hint}\") for full details]"
         )
+
+    @staticmethod
+    def _is_priority_profile_line(line: str) -> bool:
+        stripped = line.strip()
+        if not stripped:
+            return False
+        if stripped.startswith(_PROFILE_BULLET_PREFIXES):
+            return bool(_IMPERATIVE_PATTERN.search(stripped))
+        return bool(_IMPERATIVE_PATTERN.search(stripped))
+
+    @classmethod
+    def _compact_profile_markdown(
+        cls,
+        text: str,
+        max_chars: int,
+        file_hint: str = "profile.md",
+        exclude_lines: Optional[set[str]] = None,
+    ) -> str:
+        """Compacts profile markdown within max_chars while prioritizing imperative rules."""
+        cleaned = text.strip()
+        if not cleaned or max_chars <= 0:
+            return cleaned
+
+        skip_keys = exclude_lines or set()
+        if len(cleaned) <= max_chars and not skip_keys:
+            return cleaned
+
+        priority_entries: List[Tuple[str, str]] = []
+        normal_entries: List[Tuple[str, str]] = []
+        current_heading = ""
+
+        for raw_line in cleaned.splitlines():
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("#"):
+                current_heading = stripped
+                continue
+            if stripped.lower() in skip_keys:
+                continue
+            if cls._is_priority_profile_line(stripped):
+                priority_entries.append((current_heading, stripped))
+            else:
+                line_val = stripped
+                if len(line_val) > _PROFILE_LINE_CHAR_LIMIT:
+                    line_val = line_val[: _PROFILE_LINE_CHAR_LIMIT - 3].rstrip() + "..."
+                normal_entries.append((current_heading, line_val))
+
+        truncation_note = f'\n... [truncated; call memory_read(file="{file_hint}") for full details]'
+        budget = max(120, max_chars - len(truncation_note))
+
+        selected: List[str] = []
+        used_chars = 0
+        seen_lines: set[str] = set()
+        last_heading = ""
+        omitted = False
+
+        for heading, entry in priority_entries + normal_entries:
+            norm_key = entry.lower()
+            if norm_key in seen_lines:
+                continue
+            chunk_lines: List[str] = []
+            if heading and heading != last_heading:
+                chunk_lines.append(heading)
+            chunk_lines.append(entry)
+            chunk = "\n".join(chunk_lines)
+            cost = len(chunk) + (1 if selected else 0)
+            if used_chars + cost > budget:
+                omitted = True
+                continue
+            selected.extend(chunk_lines)
+            used_chars += cost
+            seen_lines.add(norm_key)
+            if heading:
+                last_heading = heading
+
+        if not selected:
+            return cls._truncate_block(cleaned, max_chars, file_hint)
+
+        output = "\n".join(selected).strip()
+        if omitted:
+            output = output + truncation_note
+        return output
 
     def record_dynamic_fact(
         self,
@@ -196,23 +299,41 @@ class VaultManager:
         self,
         include_system: bool = True,
         max_profile_chars: int = 2500,
-        max_rules_chars: int = 1500,
+        max_rules_chars: int = 0,
         max_devices_chars: int = 1000,
         max_tech_pref_chars: int = 1000,
         max_system_chars: int = 2000,
         max_dirs_chars: int = 2000,
         max_bindings_chars: int = 1200,
+        max_core_profile_chars: int = 3000,
     ) -> str:
-        """Assembles a token-bounded grounding digest from profile, rules, and system audit files."""
+        """Assembles a token-bounded grounding digest from core_profile, rules, profile, and system files."""
         sections = []
 
-        profile_md = self.get_optional_markdown("profile.md")
-        if profile_md:
-            sections.append(self._truncate_block(profile_md, max_profile_chars, "profile.md"))
+        core_profile_md = self.get_optional_markdown("core_profile.md")
+        core_lines: set[str] = set()
+        if core_profile_md:
+            compacted_core = self._compact_profile_markdown(
+                core_profile_md, max_core_profile_chars, "core_profile.md"
+            )
+            sections.append(compacted_core)
+            core_lines = {
+                ln.strip().lower()
+                for ln in compacted_core.splitlines()
+                if ln.strip() and not ln.strip().startswith("#")
+            }
 
         rules_md = self.get_optional_markdown("rules.md")
         if rules_md:
             sections.append(self._truncate_block(rules_md, max_rules_chars, "rules.md"))
+
+        profile_md = self.get_optional_markdown("profile.md")
+        if profile_md:
+            sections.append(
+                self._compact_profile_markdown(
+                    profile_md, max_profile_chars, "profile.md", exclude_lines=core_lines
+                )
+            )
 
         devices_md = self.get_optional_markdown("devices.md")
         if devices_md:

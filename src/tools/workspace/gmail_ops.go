@@ -1,23 +1,28 @@
 package workspace
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"assistant/src/tools"
 )
 
+const (
+	defaultUnreadLimit = 5
+	maxUnreadLimit     = 25
+)
+
 // GmailReplyArgs defines parameters to reply to an email thread.
 type GmailReplyArgs struct {
-	Account   string `json:"account,omitempty"`
-	MessageID string `json:"message_id"`
-	Body      string `json:"body"`
+	Account     string   `json:"account,omitempty"`
+	MessageID   string   `json:"message_id"`
+	Body        string   `json:"body"`
+	Attachments []string `json:"attachments,omitempty"`
 }
 
 // GmailCheckUnreadArgs defines parameters to query unread emails.
@@ -28,10 +33,18 @@ type GmailCheckUnreadArgs struct {
 
 // GmailSendArgs defines parameters to dispatch an email immediately.
 type GmailSendArgs struct {
-	Account string `json:"account,omitempty"`
-	To      string `json:"to"`
-	Subject string `json:"subject"`
-	Body    string `json:"body"`
+	Account     string   `json:"account,omitempty"`
+	To          string   `json:"to"`
+	Subject     string   `json:"subject"`
+	Body        string   `json:"body"`
+	Attachments []string `json:"attachments,omitempty"`
+}
+
+type originalEmailMeta struct {
+	ThreadID  string
+	From      string
+	Subject   string
+	MessageID string
 }
 
 // GmailReplyTool replies to an existing email thread.
@@ -47,13 +60,14 @@ func (t *GmailReplyTool) Metadata() tools.ToolMetadata {
 	return tools.ToolMetadata{
 		Name:        "gmail_reply",
 		Category:    "workspace",
-		Description: "Replies directly to an existing email thread, preserving In-Reply-To, References, and Thread ID.",
+		Description: "Replies directly to an existing email thread (with optional file attachments), preserving In-Reply-To, References, and Thread ID.",
 		ParameterSchema: `{
 			"type": "object",
 			"properties": {
 				"account": {"type": "string", "description": "Complete email address of the account (e.g. 'user@example.com', 'work@company.com')"},
 				"message_id": {"type": "string", "description": "Original Gmail message ID to reply to"},
-				"body": {"type": "string", "description": "Reply email body content"}
+				"body": {"type": "string", "description": "Reply email body content"},
+				"attachments": {"type": "array", "items": {"type": "string"}, "description": "Optional list of local file paths to attach"}
 			},
 			"required": ["message_id", "body"]
 		}`,
@@ -66,27 +80,49 @@ func (t *GmailReplyTool) Metadata() tools.ToolMetadata {
 func (t *GmailReplyTool) Execute(ctx context.Context, argsJSON string) (*tools.ToolResult, error) {
 	var args GmailReplyArgs
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("invalid arguments: %v", err)}, nil
+		return errorToolResult(fmt.Sprintf("invalid arguments: %v", err)), nil
 	}
 
 	if strings.TrimSpace(args.MessageID) == "" || strings.TrimSpace(args.Body) == "" {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: "'message_id' and 'body' are required"}, nil
+		return errorToolResult("'message_id' and 'body' are required"), nil
 	}
 
-	// 1. Fetch original message headers
-	metaEndpoint := fmt.Sprintf("https://gmail.googleapis.com/gmail/v1/users/me/messages/%s?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Message-ID",
-		args.MessageID)
-
-	metaResp, err := t.client.DoAuthorizedRequest(ctx, args.Account, http.MethodGet, metaEndpoint, nil)
+	origMeta, err := fetchOriginalEmailMeta(ctx, t.client, args.Account, args.MessageID)
 	if err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to fetch original email metadata: %v", err)}, nil
+		return errorToolResult(err.Error()), nil
+	}
+
+	rawMsg, err := buildReplyRFC822(origMeta, args.Body, args.Attachments)
+	if err != nil {
+		return errorToolResult(fmt.Sprintf("failed building reply email: %v", err)), nil
+	}
+
+	respBody, err := postGmailRawMessage(ctx, t.client, gmailRawPostSpec{
+		Account:  args.Account,
+		Endpoint: fmt.Sprintf("%s/users/me/messages/send", t.client.gmailBaseURL()),
+		Payload: map[string]string{
+			"raw":      base64.URLEncoding.EncodeToString(rawMsg),
+			"threadId": origMeta.ThreadID,
+		},
+		LongTransfer: len(args.Attachments) > 0,
+	})
+	if err != nil {
+		return errorToolResult(fmt.Sprintf("failed to send reply: %v", err)), nil
+	}
+	return &tools.ToolResult{Stdout: fmt.Sprintf("Successfully replied to thread %s: %s", origMeta.ThreadID, string(respBody))}, nil
+}
+
+func fetchOriginalEmailMeta(ctx context.Context, client *GoogleClient, account, messageID string) (*originalEmailMeta, error) {
+	metaEndpoint := fmt.Sprintf(
+		"%s/users/me/messages/%s?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Message-ID",
+		client.gmailBaseURL(),
+		url.PathEscape(strings.TrimSpace(messageID)),
+	)
+	metaResp, err := client.DoAuthorizedRequest(ctx, account, http.MethodGet, metaEndpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch original email metadata: %w", err)
 	}
 	defer metaResp.Body.Close()
-
-	if metaResp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(metaResp.Body)
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to fetch original message (%d): %s", metaResp.StatusCode, string(body))}, nil
-	}
 
 	var origMsg struct {
 		ThreadID string `json:"threadId"`
@@ -97,64 +133,44 @@ func (t *GmailReplyTool) Execute(ctx context.Context, argsJSON string) (*tools.T
 			} `json:"headers"`
 		} `json:"payload"`
 	}
-
-	if err := json.NewDecoder(metaResp.Body).Decode(&origMsg); err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to parse email metadata: %v", err)}, nil
+	if err := decodeJSONResponse(metaResp, "Gmail", &origMsg); err != nil {
+		return nil, err
 	}
 
-	var origFrom, origSubject, origMessageID string
+	meta := &originalEmailMeta{ThreadID: origMsg.ThreadID}
 	for _, h := range origMsg.Payload.Headers {
 		switch strings.ToLower(h.Name) {
 		case "from":
-			origFrom = h.Value
+			meta.From = h.Value
 		case "subject":
-			origSubject = h.Value
+			meta.Subject = h.Value
 		case "message-id":
-			origMessageID = h.Value
+			meta.MessageID = h.Value
 		}
 	}
-
-	if origFrom == "" {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: "unable to determine sender from original message"}, nil
+	if strings.TrimSpace(meta.From) == "" {
+		return nil, fmt.Errorf("unable to determine sender from original message")
 	}
+	return meta, nil
+}
 
-	subject := origSubject
+func buildReplyRFC822(orig *originalEmailMeta, body string, attachments []string) ([]byte, error) {
+	subject := strings.TrimSpace(orig.Subject)
 	if !strings.HasPrefix(strings.ToLower(subject), "re:") {
 		subject = "Re: " + subject
 	}
-
-	// 2. Build RFC 822 reply
-	var rfc822 strings.Builder
-	rfc822.WriteString(fmt.Sprintf("To: %s\r\n", origFrom))
-	rfc822.WriteString(fmt.Sprintf("Subject: %s\r\n", subject))
-	if origMessageID != "" {
-		rfc822.WriteString(fmt.Sprintf("In-Reply-To: %s\r\n", origMessageID))
-		rfc822.WriteString(fmt.Sprintf("References: %s\r\n", origMessageID))
+	extraHeaders := map[string]string{}
+	if orig.MessageID != "" {
+		extraHeaders["In-Reply-To"] = orig.MessageID
+		extraHeaders["References"] = orig.MessageID
 	}
-	rfc822.WriteString("Content-Type: text/plain; charset=UTF-8\r\n\r\n")
-	rfc822.WriteString(args.Body)
-
-	rawBase64 := base64.URLEncoding.EncodeToString([]byte(rfc822.String()))
-	sendPayload := map[string]string{
-		"raw":      rawBase64,
-		"threadId": origMsg.ThreadID,
-	}
-
-	payloadBytes, _ := json.Marshal(sendPayload)
-	sendEndpoint := "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
-
-	sendResp, err := t.client.DoAuthorizedRequest(ctx, args.Account, http.MethodPost, sendEndpoint, bytes.NewReader(payloadBytes))
-	if err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to send reply: %v", err)}, nil
-	}
-	defer sendResp.Body.Close()
-
-	respBody, _ := io.ReadAll(sendResp.Body)
-	if sendResp.StatusCode != http.StatusOK {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("Gmail reply send error (%d): %s", sendResp.StatusCode, string(respBody))}, nil
-	}
-
-	return &tools.ToolResult{Stdout: fmt.Sprintf("Successfully replied to thread %s: %s", origMsg.ThreadID, string(respBody))}, nil
+	return buildRFC822Message(rfc822MessageSpec{
+		To:              orig.From,
+		Subject:         subject,
+		Body:            body,
+		ExtraHeaders:    extraHeaders,
+		AttachmentPaths: attachments,
+	})
 }
 
 // GmailCheckUnreadTool scans for unread emails and returns summaries.
@@ -187,27 +203,18 @@ func (t *GmailCheckUnreadTool) Metadata() tools.ToolMetadata {
 func (t *GmailCheckUnreadTool) Execute(ctx context.Context, argsJSON string) (*tools.ToolResult, error) {
 	var args GmailCheckUnreadArgs
 	if argsJSON != "" {
-		_ = json.Unmarshal([]byte(argsJSON), &args)
+		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+			return errorToolResult(fmt.Sprintf("invalid arguments: %v", err)), nil
+		}
 	}
 
-	limit := args.Limit
-	if limit <= 0 {
-		limit = 5
-	} else if limit > 25 {
-		limit = 25
-	}
-
-	listURL := fmt.Sprintf("https://gmail.googleapis.com/gmail/v1/users/me/messages?q=is:unread&maxResults=%d", limit)
+	limit := clampPageLimit(args.Limit, defaultUnreadLimit, maxUnreadLimit)
+	listURL := fmt.Sprintf("%s/users/me/messages?q=is:unread&maxResults=%d", t.client.gmailBaseURL(), limit)
 	resp, err := t.client.DoAuthorizedRequest(ctx, args.Account, http.MethodGet, listURL, nil)
 	if err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to check unread emails: %v", err)}, nil
+		return errorToolResult(fmt.Sprintf("failed to check unread emails: %v", err)), nil
 	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("Gmail API error (%d): %s", resp.StatusCode, string(body))}, nil
-	}
 
 	var listData struct {
 		ResultSizeEstimate int `json:"resultSizeEstimate"`
@@ -215,24 +222,40 @@ func (t *GmailCheckUnreadTool) Execute(ctx context.Context, argsJSON string) (*t
 			ID string `json:"id"`
 		} `json:"messages"`
 	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&listData); err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to decode unread list: %v", err)}, nil
+	if err := decodeJSONResponse(resp, "Gmail", &listData); err != nil {
+		return errorToolResult(err.Error()), nil
 	}
 
 	if len(listData.Messages) == 0 {
 		return &tools.ToolResult{Stdout: "No unread emails found."}, nil
 	}
 
-	summaries := make([]GmailMessageItem, 0, len(listData.Messages))
-	for _, m := range listData.Messages {
-		getURL := fmt.Sprintf("https://gmail.googleapis.com/gmail/v1/users/me/messages/%s?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date", m.ID)
-		msgResp, err := t.client.DoAuthorizedRequest(ctx, args.Account, http.MethodGet, getURL, nil)
+	summaries := fetchGmailMetadataSummaries(ctx, t.client, args.Account, listData.Messages)
+	return jsonToolResult(map[string]any{
+		"unread_count": len(listData.Messages),
+		"messages":     summaries,
+	})
+}
+
+func fetchGmailMetadataSummaries(
+	ctx context.Context,
+	client *GoogleClient,
+	account string,
+	msgs []struct{ ID string `json:"id"` },
+) []GmailMessageItem {
+	summaries := make([]GmailMessageItem, 0, len(msgs))
+	for _, m := range msgs {
+		msgURL := fmt.Sprintf(
+			"%s/users/me/messages/%s?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date",
+			client.gmailBaseURL(),
+			url.PathEscape(m.ID),
+		)
+		resp, err := client.DoAuthorizedRequest(ctx, account, http.MethodGet, msgURL, nil)
 		if err != nil {
 			continue
 		}
 
-		var item struct {
+		var detail struct {
 			ID      string `json:"id"`
 			Snippet string `json:"snippet"`
 			Payload struct {
@@ -242,34 +265,23 @@ func (t *GmailCheckUnreadTool) Execute(ctx context.Context, argsJSON string) (*t
 				} `json:"headers"`
 			} `json:"payload"`
 		}
-
-		if err := json.NewDecoder(msgResp.Body).Decode(&item); err == nil {
-			summary := GmailMessageItem{
-				ID:      item.ID,
-				Snippet: item.Snippet,
-			}
-			for _, h := range item.Payload.Headers {
+		if err := json.NewDecoder(resp.Body).Decode(&detail); err == nil {
+			item := GmailMessageItem{ID: detail.ID, Snippet: detail.Snippet}
+			for _, h := range detail.Payload.Headers {
 				switch strings.ToLower(h.Name) {
-				case "from":
-					summary.From = h.Value
 				case "subject":
-					summary.Subject = h.Value
+					item.Subject = h.Value
+				case "from":
+					item.From = h.Value
 				case "date":
-					summary.Date = h.Value
+					item.Date = h.Value
 				}
 			}
-			summaries = append(summaries, summary)
+			summaries = append(summaries, item)
 		}
-		msgResp.Body.Close()
+		resp.Body.Close()
 	}
-
-	resultMap := map[string]any{
-		"unread_count": len(listData.Messages),
-		"messages":     summaries,
-	}
-
-	resultBytes, _ := json.MarshalIndent(resultMap, "", "  ")
-	return &tools.ToolResult{Stdout: string(resultBytes)}, nil
+	return summaries
 }
 
 // GmailSendTool sends an email directly without drafting.
@@ -285,14 +297,15 @@ func (t *GmailSendTool) Metadata() tools.ToolMetadata {
 	return tools.ToolMetadata{
 		Name:        "gmail_send",
 		Category:    "workspace",
-		Description: "Dispatches an email directly to a recipient. Requires high authorization.",
+		Description: "Dispatches an email directly to a recipient (with optional file attachments). Requires high authorization.",
 		ParameterSchema: `{
 			"type": "object",
 			"properties": {
 				"account": {"type": "string", "description": "Complete email address of the account (e.g. 'user@example.com', 'work@company.com')"},
 				"to": {"type": "string", "description": "Recipient email address"},
 				"subject": {"type": "string", "description": "Email subject"},
-				"body": {"type": "string", "description": "Email body content"}
+				"body": {"type": "string", "description": "Email body content"},
+				"attachments": {"type": "array", "items": {"type": "string"}, "description": "Optional list of local file paths to attach"}
 			},
 			"required": ["to", "subject", "body"]
 		}`,
@@ -305,32 +318,33 @@ func (t *GmailSendTool) Metadata() tools.ToolMetadata {
 func (t *GmailSendTool) Execute(ctx context.Context, argsJSON string) (*tools.ToolResult, error) {
 	var args GmailSendArgs
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("invalid arguments: %v", err)}, nil
+		return errorToolResult(fmt.Sprintf("invalid arguments: %v", err)), nil
 	}
 
 	if strings.TrimSpace(args.To) == "" || strings.TrimSpace(args.Subject) == "" || strings.TrimSpace(args.Body) == "" {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: "'to', 'subject', and 'body' are all required"}, nil
+		return errorToolResult("'to', 'subject', and 'body' are all required"), nil
 	}
 
-	rawRFC822 := fmt.Sprintf("To: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
-		args.To, args.Subject, args.Body)
-	rawBase64 := base64.URLEncoding.EncodeToString([]byte(rawRFC822))
-
-	payload := map[string]string{
-		"raw": rawBase64,
-	}
-	payloadBytes, _ := json.Marshal(payload)
-
-	endpoint := "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
-	resp, err := t.client.DoAuthorizedRequest(ctx, args.Account, http.MethodPost, endpoint, bytes.NewReader(payloadBytes))
+	rawMsg, err := buildRFC822Message(rfc822MessageSpec{
+		To:              args.To,
+		Subject:         args.Subject,
+		Body:            args.Body,
+		AttachmentPaths: args.Attachments,
+	})
 	if err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to send email: %v", err)}, nil
+		return errorToolResult(fmt.Sprintf("failed building email: %v", err)), nil
 	}
-	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("Gmail API error (%d): %s", resp.StatusCode, string(respBody))}, nil
+	respBody, err := postGmailRawMessage(ctx, t.client, gmailRawPostSpec{
+		Account:  args.Account,
+		Endpoint: fmt.Sprintf("%s/users/me/messages/send", t.client.gmailBaseURL()),
+		Payload: map[string]string{
+			"raw": base64.URLEncoding.EncodeToString(rawMsg),
+		},
+		LongTransfer: len(args.Attachments) > 0,
+	})
+	if err != nil {
+		return errorToolResult(fmt.Sprintf("failed to send email: %v", err)), nil
 	}
 
 	return &tools.ToolResult{Stdout: fmt.Sprintf("Email sent successfully: %s", string(respBody))}, nil

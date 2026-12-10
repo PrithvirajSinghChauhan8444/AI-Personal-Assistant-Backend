@@ -11,6 +11,7 @@ DEFAULT_INDEX_MD = """# Memory Vault Index
 - [directories.md]: Annotated map of user directories, project repositories, and config folders.
 - [bindings.md]: Keybindings, window manager shortcuts, terminal bindings, and shell aliases.
 - [suggestions.md]: Tailored workflow suggestions and automation ideas discovered by Curiosity/Audit mode.
+- [downloads.md]: Index of files downloaded from Google Drive, Google Classroom, and Gmail.
 """
 
 DEFAULT_PROFILE_MD = """# User Profile

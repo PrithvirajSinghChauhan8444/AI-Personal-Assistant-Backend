@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,7 +14,6 @@ import (
 const (
 	defaultClassroomPageLimit = 20
 	maxClassroomPageLimit     = 100
-	classroomAPIBaseURL       = "https://classroom.googleapis.com/v1"
 )
 
 // ClassroomListCoursesArgs represents arguments for classroom_list_courses.
@@ -54,23 +52,33 @@ type ClassroomCourseItem struct {
 	AlternateLink string `json:"alternate_link,omitempty"`
 }
 
+// ClassroomMaterialSummary summarizes an attached material in a Classroom assignment.
+type ClassroomMaterialSummary struct {
+	Type  string `json:"type"`
+	ID    string `json:"id,omitempty"`
+	Title string `json:"title,omitempty"`
+	URL   string `json:"url,omitempty"`
+}
+
 // ClassroomAssignmentItem represents coursework assignment details.
 type ClassroomAssignmentItem struct {
-	ID            string   `json:"id"`
-	Title         string   `json:"title"`
-	Description   string   `json:"description,omitempty"`
-	AlternateLink string   `json:"alternate_link,omitempty"`
-	DueDate       string   `json:"due_date,omitempty"`
-	MaxPoints     *float64 `json:"max_points,omitempty"`
-	State         string   `json:"state,omitempty"`
+	ID            string                     `json:"id"`
+	Title         string                     `json:"title"`
+	Description   string                     `json:"description,omitempty"`
+	AlternateLink string                     `json:"alternate_link,omitempty"`
+	DueDate       string                     `json:"due_date,omitempty"`
+	MaxPoints     *float64                   `json:"max_points,omitempty"`
+	State         string                     `json:"state,omitempty"`
+	Materials     []ClassroomMaterialSummary `json:"materials,omitempty"`
 }
 
 // ClassroomAnnouncementItem represents a post or announcement in a course.
 type ClassroomAnnouncementItem struct {
-	ID            string `json:"id"`
-	Text          string `json:"text"`
-	AlternateLink string `json:"alternate_link,omitempty"`
-	CreationTime  string `json:"creation_time,omitempty"`
+	ID            string                     `json:"id"`
+	Text          string                     `json:"text"`
+	AlternateLink string                     `json:"alternate_link,omitempty"`
+	CreationTime  string                     `json:"creation_time,omitempty"`
+	Materials     []ClassroomMaterialSummary `json:"materials,omitempty"`
 }
 
 type classroomDueDate struct {
@@ -94,14 +102,13 @@ func formatClassroomDue(d classroomDueDate, t classroomDueTime) string {
 	return fmt.Sprintf("%04d-%02d-%02d %02d:%02d", d.Year, d.Month, d.Day, t.Hours, t.Minutes)
 }
 
-func clampClassroomLimit(limit int) int {
-	if limit <= 0 {
-		return defaultClassroomPageLimit
+func fetchClassroomJSON(ctx context.Context, client *GoogleClient, account, endpoint string, target any) error {
+	resp, err := client.DoAuthorizedRequest(ctx, account, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return fmt.Errorf("failed to query Classroom API: %w", err)
 	}
-	if limit > maxClassroomPageLimit {
-		return maxClassroomPageLimit
-	}
-	return limit
+	defer resp.Body.Close()
+	return decodeJSONResponse(resp, "Classroom", target)
 }
 
 // ClassroomListCoursesTool lists active Google Classroom courses for an account.
@@ -135,23 +142,12 @@ func (t *ClassroomListCoursesTool) Execute(ctx context.Context, argsJSON string)
 	var args ClassroomListCoursesArgs
 	if argsJSON != "" {
 		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-			return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("invalid arguments: %v", err)}, nil
+			return errorToolResult(fmt.Sprintf("invalid arguments: %v", err)), nil
 		}
 	}
 
-	limit := clampClassroomLimit(args.Limit)
-	endpoint := fmt.Sprintf("%s/courses?courseStates=ACTIVE&pageSize=%d", classroomAPIBaseURL, limit)
-
-	resp, err := t.client.DoAuthorizedRequest(ctx, args.Account, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to query Classroom API: %v", err)}, nil
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("Classroom API error (%d): %s", resp.StatusCode, string(body))}, nil
-	}
+	limit := clampPageLimit(args.Limit, defaultClassroomPageLimit, maxClassroomPageLimit)
+	endpoint := fmt.Sprintf("%s/courses?courseStates=ACTIVE&pageSize=%d", t.client.classroomBaseURL(), limit)
 
 	var data struct {
 		Courses []struct {
@@ -162,9 +158,8 @@ func (t *ClassroomListCoursesTool) Execute(ctx context.Context, argsJSON string)
 			AlternateLink      string `json:"alternateLink"`
 		} `json:"courses"`
 	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to decode courses response: %v", err)}, nil
+	if err := fetchClassroomJSON(ctx, t.client, args.Account, endpoint, &data); err != nil {
+		return errorToolResult(err.Error()), nil
 	}
 
 	courses := make([]ClassroomCourseItem, 0, len(data.Courses))
@@ -177,9 +172,7 @@ func (t *ClassroomListCoursesTool) Execute(ctx context.Context, argsJSON string)
 			AlternateLink: c.AlternateLink,
 		})
 	}
-
-	outJSON, _ := json.MarshalIndent(courses, "", "  ")
-	return &tools.ToolResult{Stdout: string(outJSON)}, nil
+	return jsonToolResult(courses)
 }
 
 // ClassroomListAssignmentsTool lists coursework items for a course.
@@ -215,44 +208,33 @@ func (t *ClassroomListAssignmentsTool) Execute(ctx context.Context, argsJSON str
 	var args ClassroomListAssignmentsArgs
 	if argsJSON != "" {
 		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-			return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("invalid arguments: %v", err)}, nil
+			return errorToolResult(fmt.Sprintf("invalid arguments: %v", err)), nil
 		}
 	}
 
 	courseID := strings.TrimSpace(args.CourseID)
 	if courseID == "" {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: "missing required argument: course_id"}, nil
+		return errorToolResult("missing required argument: course_id"), nil
 	}
 
-	limit := clampClassroomLimit(args.Limit)
-	endpoint := fmt.Sprintf("%s/courses/%s/courseWork?pageSize=%d", classroomAPIBaseURL, url.PathEscape(courseID), limit)
-
-	resp, err := t.client.DoAuthorizedRequest(ctx, args.Account, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to query Classroom API: %v", err)}, nil
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("Classroom API error (%d): %s", resp.StatusCode, string(body))}, nil
-	}
+	limit := clampPageLimit(args.Limit, defaultClassroomPageLimit, maxClassroomPageLimit)
+	endpoint := fmt.Sprintf("%s/courses/%s/courseWork?pageSize=%d", t.client.classroomBaseURL(), url.PathEscape(courseID), limit)
 
 	var data struct {
 		CourseWork []struct {
-			ID            string           `json:"id"`
-			Title         string           `json:"title"`
-			Description   string           `json:"description"`
-			AlternateLink string           `json:"alternateLink"`
-			DueDate       classroomDueDate `json:"dueDate"`
-			DueTime       classroomDueTime `json:"dueTime"`
-			MaxPoints     *float64         `json:"maxPoints"`
-			State         string           `json:"state"`
+			ID            string              `json:"id"`
+			Title         string              `json:"title"`
+			Description   string              `json:"description"`
+			AlternateLink string              `json:"alternateLink"`
+			DueDate       classroomDueDate    `json:"dueDate"`
+			DueTime       classroomDueTime    `json:"dueTime"`
+			MaxPoints     *float64            `json:"maxPoints"`
+			State         string              `json:"state"`
+			Materials     []classroomMaterial `json:"materials"`
 		} `json:"courseWork"`
 	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to decode coursework response: %v", err)}, nil
+	if err := fetchClassroomJSON(ctx, t.client, args.Account, endpoint, &data); err != nil {
+		return errorToolResult(err.Error()), nil
 	}
 
 	assignments := make([]ClassroomAssignmentItem, 0, len(data.CourseWork))
@@ -265,11 +247,10 @@ func (t *ClassroomListAssignmentsTool) Execute(ctx context.Context, argsJSON str
 			DueDate:       formatClassroomDue(cw.DueDate, cw.DueTime),
 			MaxPoints:     cw.MaxPoints,
 			State:         cw.State,
+			Materials:     summarizeClassroomMaterials(cw.Materials),
 		})
 	}
-
-	outJSON, _ := json.MarshalIndent(assignments, "", "  ")
-	return &tools.ToolResult{Stdout: string(outJSON)}, nil
+	return jsonToolResult(assignments)
 }
 
 // ClassroomGetAssignmentTool retrieves detailed information for a single assignment.
@@ -305,60 +286,74 @@ func (t *ClassroomGetAssignmentTool) Execute(ctx context.Context, argsJSON strin
 	var args ClassroomGetAssignmentArgs
 	if argsJSON != "" {
 		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-			return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("invalid arguments: %v", err)}, nil
+			return errorToolResult(fmt.Sprintf("invalid arguments: %v", err)), nil
 		}
 	}
 
 	courseID := strings.TrimSpace(args.CourseID)
 	assignmentID := strings.TrimSpace(args.AssignmentID)
 	if courseID == "" || assignmentID == "" {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: "missing required arguments: course_id and assignment_id"}, nil
+		return errorToolResult("missing required arguments: course_id and assignment_id"), nil
 	}
 
-	endpoint := fmt.Sprintf("%s/courses/%s/courseWork/%s",
-		classroomAPIBaseURL,
-		url.PathEscape(courseID),
-		url.PathEscape(assignmentID),
-	)
-
-	resp, err := t.client.DoAuthorizedRequest(ctx, args.Account, http.MethodGet, endpoint, nil)
+	item, err := fetchClassroomItemDetailsWithFallback(ctx, t.client, args.Account, courseID, assignmentID)
 	if err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to query Classroom API: %v", err)}, nil
+		return errorToolResult(err.Error()), nil
 	}
-	defer resp.Body.Close()
+	return jsonToolResult(item)
+}
 
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("Classroom API error (%d): %s", resp.StatusCode, string(body))}, nil
-	}
-
-	var cw struct {
-		ID            string           `json:"id"`
-		Title         string           `json:"title"`
-		Description   string           `json:"description"`
-		AlternateLink string           `json:"alternateLink"`
-		DueDate       classroomDueDate `json:"dueDate"`
-		DueTime       classroomDueTime `json:"dueTime"`
-		MaxPoints     *float64         `json:"maxPoints"`
-		State         string           `json:"state"`
+func fetchClassroomItemDetailsWithFallback(
+	ctx context.Context,
+	client *GoogleClient,
+	account, courseID, itemID string,
+) (*ClassroomAssignmentItem, error) {
+	base := client.classroomBaseURL()
+	courseEsc, itemEsc := url.PathEscape(courseID), url.PathEscape(itemID)
+	endpoints := []string{
+		fmt.Sprintf("%s/courses/%s/courseWork/%s", base, courseEsc, itemEsc),
+		fmt.Sprintf("%s/courses/%s/announcements/%s", base, courseEsc, itemEsc),
+		fmt.Sprintf("%s/courses/%s/courseWorkMaterials/%s", base, courseEsc, itemEsc),
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&cw); err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to decode assignment response: %v", err)}, nil
+	var errs []string
+	for _, endpoint := range endpoints {
+		var raw struct {
+			ID            string              `json:"id"`
+			Title         string              `json:"title"`
+			Text          string              `json:"text"`
+			Description   string              `json:"description"`
+			AlternateLink string              `json:"alternateLink"`
+			DueDate       classroomDueDate    `json:"dueDate"`
+			DueTime       classroomDueTime    `json:"dueTime"`
+			MaxPoints     *float64            `json:"maxPoints"`
+			State         string              `json:"state"`
+			Materials     []classroomMaterial `json:"materials"`
+		}
+		if err := fetchClassroomJSON(ctx, client, account, endpoint, &raw); err != nil {
+			errs = append(errs, err.Error())
+			continue
+		}
+		title := strings.TrimSpace(raw.Title)
+		desc := raw.Description
+		if title == "" {
+			title = summarizeAnnouncementTitle(raw.Text)
+			if desc == "" {
+				desc = raw.Text
+			}
+		}
+		return &ClassroomAssignmentItem{
+			ID:            raw.ID,
+			Title:         title,
+			Description:   desc,
+			AlternateLink: raw.AlternateLink,
+			DueDate:       formatClassroomDue(raw.DueDate, raw.DueTime),
+			MaxPoints:     raw.MaxPoints,
+			State:         raw.State,
+			Materials:     summarizeClassroomMaterials(raw.Materials),
+		}, nil
 	}
-
-	item := ClassroomAssignmentItem{
-		ID:            cw.ID,
-		Title:         cw.Title,
-		Description:   cw.Description,
-		AlternateLink: cw.AlternateLink,
-		DueDate:       formatClassroomDue(cw.DueDate, cw.DueTime),
-		MaxPoints:     cw.MaxPoints,
-		State:         cw.State,
-	}
-
-	outJSON, _ := json.MarshalIndent(item, "", "  ")
-	return &tools.ToolResult{Stdout: string(outJSON)}, nil
+	return nil, fmt.Errorf("failed fetching Classroom item %q: %s", itemID, strings.Join(errs, "; "))
 }
 
 // ClassroomListAnnouncementsTool retrieves stream posts and announcements for a course.
@@ -374,7 +369,7 @@ func (t *ClassroomListAnnouncementsTool) Metadata() tools.ToolMetadata {
 	return tools.ToolMetadata{
 		Name:        "classroom_list_announcements",
 		Category:    "workspace",
-		Description: "Lists teacher announcements, stream notices, and updates for a Google Classroom course.",
+		Description: "Lists teacher announcements, stream notices, updates, and any attached materials for a Google Classroom course.",
 		ParameterSchema: `{
 			"type": "object",
 			"properties": {
@@ -384,7 +379,7 @@ func (t *ClassroomListAnnouncementsTool) Metadata() tools.ToolMetadata {
 			},
 			"required": ["course_id"]
 		}`,
-		PromptUsageTip:     "Use classroom_list_announcements to check instructor updates, room changes, and class news.",
+		PromptUsageTip:     "Use classroom_list_announcements to check instructor updates, stream posts, and attached Drive files/links (pass announcement_id to classroom_download_materials to download them).",
 		Risk:               tools.RiskLow,
 		RequiredCapability: "workspace:read",
 	}
@@ -394,44 +389,33 @@ func (t *ClassroomListAnnouncementsTool) Execute(ctx context.Context, argsJSON s
 	var args ClassroomListAnnouncementsArgs
 	if argsJSON != "" {
 		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-			return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("invalid arguments: %v", err)}, nil
+			return errorToolResult(fmt.Sprintf("invalid arguments: %v", err)), nil
 		}
 	}
 
 	courseID := strings.TrimSpace(args.CourseID)
 	if courseID == "" {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: "missing required argument: course_id"}, nil
+		return errorToolResult("missing required argument: course_id"), nil
 	}
 
-	limit := clampClassroomLimit(args.Limit)
+	limit := clampPageLimit(args.Limit, defaultClassroomPageLimit, maxClassroomPageLimit)
 	endpoint := fmt.Sprintf("%s/courses/%s/announcements?pageSize=%d",
-		classroomAPIBaseURL,
+		t.client.classroomBaseURL(),
 		url.PathEscape(courseID),
 		limit,
 	)
 
-	resp, err := t.client.DoAuthorizedRequest(ctx, args.Account, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to query Classroom API: %v", err)}, nil
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("Classroom API error (%d): %s", resp.StatusCode, string(body))}, nil
-	}
-
 	var data struct {
 		Announcements []struct {
-			ID            string `json:"id"`
-			Text          string `json:"text"`
-			AlternateLink string `json:"alternateLink"`
-			CreationTime  string `json:"creationTime"`
+			ID            string              `json:"id"`
+			Text          string              `json:"text"`
+			AlternateLink string              `json:"alternateLink"`
+			CreationTime  string              `json:"creationTime"`
+			Materials     []classroomMaterial `json:"materials"`
 		} `json:"announcements"`
 	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return &tools.ToolResult{IsError: true, ExitCode: 1, Stderr: fmt.Sprintf("failed to decode announcements response: %v", err)}, nil
+	if err := fetchClassroomJSON(ctx, t.client, args.Account, endpoint, &data); err != nil {
+		return errorToolResult(err.Error()), nil
 	}
 
 	announcements := make([]ClassroomAnnouncementItem, 0, len(data.Announcements))
@@ -441,9 +425,8 @@ func (t *ClassroomListAnnouncementsTool) Execute(ctx context.Context, argsJSON s
 			Text:          a.Text,
 			AlternateLink: a.AlternateLink,
 			CreationTime:  a.CreationTime,
+			Materials:     summarizeClassroomMaterials(a.Materials),
 		})
 	}
-
-	outJSON, _ := json.MarshalIndent(announcements, "", "  ")
-	return &tools.ToolResult{Stdout: string(outJSON)}, nil
+	return jsonToolResult(announcements)
 }

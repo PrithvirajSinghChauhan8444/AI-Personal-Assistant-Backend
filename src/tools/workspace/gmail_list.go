@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"assistant/src/tools"
+)
+
+const (
+	defaultGmailListLimit = 10
+	maxGmailListLimit     = 50
 )
 
 type GmailListArgs struct {
@@ -49,115 +52,39 @@ func (t *GmailListTool) Metadata() tools.ToolMetadata {
 func (t *GmailListTool) Execute(ctx context.Context, argsJSON string) (*tools.ToolResult, error) {
 	var args GmailListArgs
 	if argsJSON != "" {
-		_ = json.Unmarshal([]byte(argsJSON), &args)
+		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+			return errorToolResult(fmt.Sprintf("invalid arguments for gmail_list: %v", err)), nil
+		}
 	}
 
 	query := args.Query
 	if query == "" {
 		query = "in:inbox"
 	}
+	limit := clampPageLimit(args.Limit, defaultGmailListLimit, maxGmailListLimit)
 
-	limit := args.Limit
-	if limit <= 0 {
-		limit = 10
-	} else if limit > 50 {
-		limit = 50
-	}
-
-	listURL := fmt.Sprintf("https://gmail.googleapis.com/gmail/v1/users/me/messages?q=%s&maxResults=%d",
-		url.QueryEscape(query), limit)
+	listURL := fmt.Sprintf("%s/users/me/messages?q=%s&maxResults=%d",
+		t.client.gmailBaseURL(), url.QueryEscape(query), limit)
 
 	resp, err := t.client.DoAuthorizedRequest(ctx, args.Account, http.MethodGet, listURL, nil)
 	if err != nil {
-		return &tools.ToolResult{
-			IsError:  true,
-			ExitCode: 1,
-			Stderr:   fmt.Sprintf("failed to query Gmail API: %v", err),
-		}, nil
+		return errorToolResult(fmt.Sprintf("failed to query Gmail API: %v", err)), nil
 	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return &tools.ToolResult{
-			IsError:  true,
-			ExitCode: 1,
-			Stderr:   fmt.Sprintf("Gmail API error (%d): %s", resp.StatusCode, string(body)),
-		}, nil
-	}
 
 	var listData struct {
 		Messages []struct {
 			ID string `json:"id"`
 		} `json:"messages"`
 	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&listData); err != nil {
-		return &tools.ToolResult{
-			IsError:  true,
-			ExitCode: 1,
-			Stderr:   fmt.Sprintf("failed to parse Gmail list response: %v", err),
-		}, nil
+	if err := decodeJSONResponse(resp, "Gmail", &listData); err != nil {
+		return errorToolResult(err.Error()), nil
 	}
 
 	if len(listData.Messages) == 0 {
-		return &tools.ToolResult{
-			Stdout:   fmt.Sprintf("No messages found matching query: %s", query),
-			ExitCode: 0,
-			IsError:  false,
-		}, nil
+		return &tools.ToolResult{Stdout: fmt.Sprintf("No messages found matching query: %s", query)}, nil
 	}
 
-	items := t.fetchMessageSummaries(ctx, args.Account, listData.Messages)
-	outJSON, _ := json.MarshalIndent(items, "", "  ")
-
-	return &tools.ToolResult{
-		Stdout:   string(outJSON),
-		ExitCode: 0,
-		IsError:  false,
-	}, nil
-}
-
-func (t *GmailListTool) fetchMessageSummaries(ctx context.Context, account string, msgs []struct{ ID string `json:"id"` }) []GmailMessageItem {
-	var items []GmailMessageItem
-
-	for _, m := range msgs {
-		msgURL := fmt.Sprintf("https://gmail.googleapis.com/gmail/v1/users/me/messages/%s?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date", m.ID)
-		resp, err := t.client.DoAuthorizedRequest(ctx, account, http.MethodGet, msgURL, nil)
-		if err != nil {
-			continue
-		}
-
-		var detail struct {
-			ID      string `json:"id"`
-			Snippet string `json:"snippet"`
-			Payload struct {
-				Headers []struct {
-					Name  string `json:"name"`
-					Value string `json:"value"`
-				} `json:"headers"`
-			} `json:"payload"`
-		}
-
-		if err := json.NewDecoder(resp.Body).Decode(&detail); err == nil {
-			item := GmailMessageItem{
-				ID:      detail.ID,
-				Snippet: detail.Snippet,
-			}
-			for _, h := range detail.Payload.Headers {
-				switch strings.ToLower(h.Name) {
-				case "subject":
-					item.Subject = h.Value
-				case "from":
-					item.From = h.Value
-				case "date":
-					item.Date = h.Value
-				}
-			}
-			items = append(items, item)
-		}
-		resp.Body.Close()
-	}
-
-	return items
+	items := fetchGmailMetadataSummaries(ctx, t.client, args.Account, listData.Messages)
+	return jsonToolResult(items)
 }
