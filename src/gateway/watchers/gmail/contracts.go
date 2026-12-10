@@ -73,6 +73,12 @@ type MailFetcher interface {
 	FetchUnread(ctx context.Context, account string, limit int) ([]EmailSummary, error)
 }
 
+// HistoryMailFetcher supports incremental Gmail history queries anchored to a startup cursor.
+type HistoryMailFetcher interface {
+	CurrentHistoryID(ctx context.Context, account string) (string, error)
+	FetchHistoryAdded(ctx context.Context, account, startHistoryID string) ([]EmailSummary, string, error)
+}
+
 // IMAPStream encapsulates low-level IMAP wire communications.
 type IMAPStream interface {
 	Connect(ctx context.Context, host string) error

@@ -2,6 +2,7 @@ package gmail
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -11,13 +12,13 @@ import (
 
 // WatcherConfig defines timing and network parameters for an AccountWatcher.
 type WatcherConfig struct {
-	IMAPHost         string
-	IdleTimeout      time.Duration
-	KeepAliveCycle   time.Duration
-	PollInterval     time.Duration
-	BackoffMin       time.Duration
-	BackoffMax       time.Duration
-	SeenCacheLimit   int
+	IMAPHost       string
+	IdleTimeout    time.Duration
+	KeepAliveCycle time.Duration
+	PollInterval   time.Duration
+	BackoffMin     time.Duration
+	BackoffMax     time.Duration
+	SeenCacheLimit int
 }
 
 // DefaultWatcherConfig returns balanced production defaults.
@@ -54,14 +55,18 @@ type AccountWatcher struct {
 	wg              sync.WaitGroup
 	seenIDs         map[string]time.Time
 	seenOrder       []string
-	sessionID       string
 	resolvedAccount string
+	historyID       string
+	baselineSeeded  bool
 }
 
 // NewAccountWatcher initializes a watcher instance for a specific Google account.
 func NewAccountWatcher(account WatchedAccount, cfg WatcherConfig, deps Dependencies) *AccountWatcher {
 	if cfg.IMAPHost == "" {
 		cfg = DefaultWatcherConfig()
+	}
+	if cfg.SeenCacheLimit <= 0 {
+		cfg.SeenCacheLimit = DefaultWatcherConfig().SeenCacheLimit
 	}
 	return &AccountWatcher{
 		account:   account,
@@ -83,20 +88,6 @@ func (w *AccountWatcher) Status() WatcherStatus {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	return w.status
-}
-
-// SetSessionID binds the watcher to an active session conduit.
-func (w *AccountWatcher) SetSessionID(sessionID string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.sessionID = sessionID
-}
-
-// GetSessionID retrieves the currently bound session ID.
-func (w *AccountWatcher) GetSessionID() string {
-	w.mu.RLock()
-	defer w.mu.RUnlock()
-	return w.sessionID
 }
 
 // Start spawns the background monitoring loop.
@@ -173,6 +164,10 @@ func (w *AccountWatcher) runWatchSession(ctx context.Context) error {
 	}
 	w.setResolvedAccount(account)
 
+	if err := w.seedBaseline(ctx); err != nil {
+		return fmt.Errorf("baseline sync error for %s: %w", account, err)
+	}
+
 	if w.deps.Stream == nil {
 		w.deps.Stream = NewTLSIMAPStream()
 	}
@@ -244,8 +239,53 @@ func (w *AccountWatcher) idleEventLoop(ctx context.Context) error {
 	}
 }
 
+func (w *AccountWatcher) seedBaseline(ctx context.Context) error {
+	if w.deps.Fetcher == nil {
+		return nil
+	}
+
+	account := w.getResolvedAccount()
+	if hf, ok := w.deps.Fetcher.(HistoryMailFetcher); ok {
+		// Preserve an existing history cursor across KeepAliveCycle reconnects.
+		if w.getHistoryID() != "" {
+			return nil
+		}
+		historyID, err := hf.CurrentHistoryID(ctx, account)
+		if err != nil {
+			return err
+		}
+		w.setHistoryID(historyID)
+		return nil
+	}
+
+	if w.isBaselineSeeded() {
+		return nil
+	}
+	existing, err := w.deps.Fetcher.FetchUnread(ctx, account, 50)
+	if err != nil {
+		return err
+	}
+	for _, msg := range existing {
+		w.markSeen(msg.ID)
+	}
+	w.setBaselineSeeded(true)
+	return nil
+}
+
 func (w *AccountWatcher) handleMailboxUpdate(ctx context.Context) {
 	if w.deps.Fetcher == nil {
+		return
+	}
+
+	if hf, ok := w.deps.Fetcher.(HistoryMailFetcher); ok {
+		w.handleHistoryUpdate(ctx, hf)
+		return
+	}
+
+	if !w.isBaselineSeeded() {
+		if err := w.seedBaseline(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "⚠️ [Gmail Watcher %s] Failed to seed unread baseline: %v\n", w.account.Alias, err)
+		}
 		return
 	}
 
@@ -253,7 +293,39 @@ func (w *AccountWatcher) handleMailboxUpdate(ctx context.Context) {
 	if err != nil || len(emails) == 0 {
 		return
 	}
+	w.processNewEmails(ctx, emails)
+}
 
+func (w *AccountWatcher) handleHistoryUpdate(ctx context.Context, hf HistoryMailFetcher) {
+	startID := w.getHistoryID()
+	if startID == "" {
+		if err := w.seedBaseline(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "⚠️ [Gmail Watcher %s] Failed to initialize history cursor: %v\n", w.account.Alias, err)
+		}
+		return
+	}
+
+	account := w.getResolvedAccount()
+	emails, nextHistoryID, err := hf.FetchHistoryAdded(ctx, account, startID)
+	if errors.Is(err, ErrHistoryExpired) {
+		fmt.Fprintf(os.Stderr, "ℹ️ [Gmail Watcher %s] History cursor expired; re-anchoring to current mailbox state\n", w.account.Alias)
+		w.setHistoryID("")
+		if seedErr := w.seedBaseline(ctx); seedErr != nil {
+			fmt.Fprintf(os.Stderr, "⚠️ [Gmail Watcher %s] Failed to re-anchor history cursor: %v\n", w.account.Alias, seedErr)
+		}
+		return
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "⚠️ [Gmail Watcher %s] History fetch failed: %v\n", w.account.Alias, err)
+		return
+	}
+	if nextHistoryID != "" {
+		w.setHistoryID(nextHistoryID)
+	}
+	w.processNewEmails(ctx, emails)
+}
+
+func (w *AccountWatcher) processNewEmails(ctx context.Context, emails []EmailSummary) {
 	for _, msg := range emails {
 		if w.markSeen(msg.ID) {
 			fmt.Fprintf(os.Stderr, "📬 [Gmail Watcher %s] Intercepted email from %s: %s\n", w.account.Alias, msg.From, msg.Subject)
@@ -293,27 +365,29 @@ func (w *AccountWatcher) pollFallback(ctx context.Context) error {
 	}
 }
 
+const defaultAutonomousTurnTimeout = 4 * time.Minute
+
 func (w *AccountWatcher) dispatchEmailTurn(ctx context.Context, msg EmailSummary) {
 	if w.deps.Gateway == nil || w.deps.Classifier == nil {
 		return
 	}
 
 	req := w.deps.Classifier.BuildInboundTurn(msg)
-	w.mu.RLock()
-	sessID := w.sessionID
-	w.mu.RUnlock()
-	if sessID != "" {
-		req.SessionID = sessID
-	}
+	// Autonomous triage always runs in the single dedicated Gmail watcher session; sending
+	// it to the user's active session buried the real task under email digests (see issue 2026-12-07).
+	req.SessionID = w.ProactiveSessionID()
 
-	eventCh, _, err := w.deps.Gateway.SubmitTurn(ctx, req)
+	turnCtx, cancel := context.WithTimeout(ctx, defaultAutonomousTurnTimeout)
+	eventCh, _, err := w.deps.Gateway.SubmitTurn(turnCtx, req)
 	if err != nil {
+		cancel()
 		fmt.Fprintf(os.Stderr, "⚠️ [Gmail Watcher %s] Failed to submit email turn: %v\n", w.account.Alias, err)
 		return
 	}
 
 	// Drain turn stream asynchronously to prevent blocking the gateway pipeline
 	go func() {
+		defer cancel()
 		for range eventCh {
 		}
 	}()
@@ -330,7 +404,7 @@ func (w *AccountWatcher) markSeen(id string) bool {
 	w.seenIDs[id] = time.Now()
 	w.seenOrder = append(w.seenOrder, id)
 
-	if len(w.seenOrder) > w.config.SeenCacheLimit {
+	if w.config.SeenCacheLimit > 0 && len(w.seenOrder) > w.config.SeenCacheLimit {
 		oldest := w.seenOrder[0]
 		w.seenOrder = w.seenOrder[1:]
 		delete(w.seenIDs, oldest)
@@ -377,6 +451,30 @@ func (w *AccountWatcher) getResolvedAccount() string {
 		return resolved
 	}
 	return w.authAccount()
+}
+
+func (w *AccountWatcher) getHistoryID() string {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.historyID
+}
+
+func (w *AccountWatcher) setHistoryID(id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.historyID = id
+}
+
+func (w *AccountWatcher) isBaselineSeeded() bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.baselineSeeded
+}
+
+func (w *AccountWatcher) setBaselineSeeded(seeded bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.baselineSeeded = seeded
 }
 
 // resolveAccessToken mirrors the productivity agent's GoogleClient auth flow:

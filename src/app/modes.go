@@ -26,12 +26,10 @@ func ResolveSessionID(override string) string {
 	return uuid.NewString()
 }
 
-// BindActiveSession propagates the active session ID across Gateway and MailWatcher.
+// BindActiveSession propagates the active session ID to the Gateway.
+// Proactive mail watchers intentionally use their own dedicated shared session.
 func BindActiveSession(stack *bootstrap.Stack, sessionID string) {
 	stack.Gateway.SetActiveSession(sessionID)
-	if stack.MailWatcher != nil {
-		stack.MailWatcher.SetSessionID(sessionID)
-	}
 }
 
 // RunPlanOnly executes only the Manager Agent planner and prints the resulting DAG as JSON.
