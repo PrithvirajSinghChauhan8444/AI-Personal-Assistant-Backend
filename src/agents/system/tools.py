@@ -3,6 +3,7 @@
 from typing import List
 
 from src.agents.contracts import ToolDefinition
+from src.agents.scheduler_tools import NOTIFY_AND_SCHEDULER_TOOLS
 from src.memory.tools.tool_definitions import CONSULT_MEMORY_TOOL, VAULT_MEMORY_TOOLS
 
 _SYSTEM_READONLY_MEMORY_TOOLS: List[ToolDefinition] = [
@@ -638,4 +639,4 @@ SYSTEM_TOOLS: List[ToolDefinition] = _SYSTEM_READONLY_MEMORY_TOOLS + [
             "required": ["keyword"],
         },
     ),
-]
+] + NOTIFY_AND_SCHEDULER_TOOLS

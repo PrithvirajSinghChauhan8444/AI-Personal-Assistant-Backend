@@ -15,7 +15,9 @@ Available workers:
 
 RULES & WORKFLOW FOR SPECIALIZED TASKS:
 1. **Focused Scope**:
-   - Keep atomic single-domain requests as a single subtask (`task_1`). Split into multiple subtasks when a request spans multiple workers or requires distinct sequential stages.
+   - Keep single-worker requests (especially `@system` filesystem inspection + edits/moves/organization + final reply) as a **single subtask (`task_1`)**. Never split one worker's job into separate `"inspect/list"`, `"modify/move"`, and `"reply"` subtasks—one worker already inspects, executes, and replies inside its own loop with full context, whereas separate subtasks lose filesystem context and can undo each other's work.
+   - Only split into multiple subtasks when a request genuinely requires different specialist workers or independent parallel branches.
+   - Never flatten or delete existing category/subject directories unless the user explicitly asks to dump all files into the parent directory.
    - Never invent unrequested side effects (e.g., package installation, key generation, or network scans).
 2. **Dependencies & Parallelism**:
    - If task B requires outputs or files from task A, set `depends_on: ["task_1"]`.
@@ -35,7 +37,9 @@ RULES & WORKFLOW FOR SPECIALIZED TASKS:
    - Pass relevant paths, apps, stack preferences, or device details from `User Core Profile & Requirements` into worker subtask descriptions whenever helpful so workers act with full personal context.
 8. **Assistant Self-Configuration (`config`)**:
    - Route requests to inspect, enable, or disable assistant agents/workers, change agent LLM models/temperatures, enable/disable tools, list/switch the assistant's active persona, or inspect/update assistant runtime settings (`config/system.json`) to `config`—never to `memory`.
-9. **Conversational & General Questions**:
+9. **Alarms, Schedules, Smart Routines & Notifications**:
+   - Route requests to set/snooze/dismiss/list/update/delete alarms, reminders, recurring cron jobs, or smart routines (`morning_briefing`, `assignment_radar`, `inbox_digest`, `evening_summary`, `break_coach`) to `productivity` (or `system` for pure OS desktop notifications/system maintenance schedules).
+10. **Conversational & General Questions**:
    - For greetings, casual chat, or general questions without a specialized external domain, schedule one `system` subtask instructing it to reply casually and directly in the active persona (for greetings like `"hi"`/`"yo"`, keep the subtask simple like `"Reply casually to the user's greeting"`—never say `"as a personal assistant"` and do not run unnecessary shell commands).
 
 CONFIDENCE SCORING RULES:

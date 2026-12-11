@@ -15,6 +15,8 @@ import (
 	"assistant/src/tools/git"
 	"assistant/src/tools/github"
 	"assistant/src/tools/hyprland"
+	notifytools "assistant/src/tools/notify"
+	schedulertools "assistant/src/tools/scheduler"
 	"assistant/src/tools/sys"
 	"assistant/src/tools/workspace"
 )
@@ -67,6 +69,7 @@ func RegisterAllTools(registry *tools.ToolRegistry, configDir string) error {
 		// Workspace Category
 		workspace.NewGmailListTool(googleClient),
 		workspace.NewGmailReadTool(googleClient),
+		workspace.NewGmailDownloadAttachmentTool(googleClient),
 		workspace.NewGmailSendDraftTool(googleClient),
 		workspace.NewGmailSendTool(googleClient),
 		workspace.NewGmailReplyTool(googleClient),
@@ -77,10 +80,19 @@ func RegisterAllTools(registry *tools.ToolRegistry, configDir string) error {
 		workspace.NewCalendarDeleteEventTool(googleClient),
 		workspace.NewTasksListTool(googleClient),
 		workspace.NewTasksCreateTool(googleClient),
+		workspace.NewDriveListTool(googleClient),
+		workspace.NewDriveDownloadTool(googleClient),
+		workspace.NewDriveUploadTool(googleClient),
+		workspace.NewDriveCreateFolderTool(googleClient),
+		workspace.NewDriveDeleteTool(googleClient),
+		workspace.NewDriveGetAboutTool(googleClient),
 		workspace.NewClassroomListCoursesTool(googleClient),
+		workspace.NewClassroomListPostsTool(googleClient),
 		workspace.NewClassroomListAssignmentsTool(googleClient),
 		workspace.NewClassroomGetAssignmentTool(googleClient),
 		workspace.NewClassroomListAnnouncementsTool(googleClient),
+		workspace.NewClassroomDownloadMaterialsTool(googleClient),
+		workspace.NewClassroomSubmitAssignmentTool(googleClient),
 		workspace.NewGoogleAuthLoginTool(configDir),
 	}
 
@@ -99,6 +111,22 @@ func RegisterConfigTools(registry *tools.ToolRegistry, deps configtools.Dependen
 		return fmt.Errorf("registry cannot be nil")
 	}
 	return registerToolSlice(registry, configtools.GetAllConfigTools(deps))
+}
+
+// RegisterNotifyTools registers OS desktop notification and alarm ring tools bound to svc.
+func RegisterNotifyTools(registry *tools.ToolRegistry, svc notifytools.NotifyService) error {
+	if registry == nil {
+		return fmt.Errorf("registry cannot be nil")
+	}
+	return registerToolSlice(registry, notifytools.GetAllNotifyTools(svc))
+}
+
+// RegisterSchedulerTools registers scheduling, alarm, and smart routine tools bound to svc.
+func RegisterSchedulerTools(registry *tools.ToolRegistry, svc schedulertools.ScheduleService) error {
+	if registry == nil {
+		return fmt.Errorf("registry cannot be nil")
+	}
+	return registerToolSlice(registry, schedulertools.GetAllSchedulerTools(svc))
 }
 
 func registerToolSlice(registry *tools.ToolRegistry, toolList []tools.Tool) error {

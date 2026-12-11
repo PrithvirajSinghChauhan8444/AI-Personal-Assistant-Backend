@@ -9,6 +9,7 @@ import (
 	"assistant/src/adapters/cli"
 	"assistant/src/bridge/supervisor"
 	"assistant/src/gateway/watchers/gmail"
+	"assistant/src/scheduler"
 )
 
 type daemonLifecycle interface {
@@ -20,6 +21,7 @@ type daemonLifecycle interface {
 type DaemonProvider struct {
 	mailWatcher *gmail.WatcherManager
 	supervisor  *supervisor.Supervisor
+	scheduler   *scheduler.SchedulerDaemon
 }
 
 // NewDaemonProvider constructs a cli.DaemonProvider backed by the initialized Stack.
@@ -30,6 +32,7 @@ func NewDaemonProvider(stack *Stack) *DaemonProvider {
 	return &DaemonProvider{
 		mailWatcher: stack.MailWatcher,
 		supervisor:  stack.Supervisor,
+		scheduler:   stack.Scheduler,
 	}
 }
 
@@ -37,6 +40,7 @@ func NewDaemonProvider(stack *Stack) *DaemonProvider {
 func (p *DaemonProvider) ListDaemons() []cli.DaemonStatus {
 	return []cli.DaemonStatus{
 		p.mailWatcherStatus(),
+		p.schedulerStatus(),
 		p.bridgeStatus(),
 		{
 			Name:   "session-governor",
@@ -88,6 +92,11 @@ func (p *DaemonProvider) resolveService(name string) (daemonLifecycle, error) {
 			return nil, errors.New("gmail-watcher is not enabled in this stack")
 		}
 		return p.mailWatcher, nil
+	case "scheduler-daemon", "scheduler":
+		if p.scheduler == nil {
+			return nil, errors.New("scheduler-daemon is not initialized in this stack")
+		}
+		return p.scheduler, nil
 	case "py-bridge-pipe", "bridge", "python":
 		if p.supervisor == nil {
 			return nil, errors.New("python bridge is not running (standalone mode)")
@@ -161,4 +170,36 @@ func (p *DaemonProvider) InterceptedEmails() []gmail.InterceptedEmail {
 		return nil
 	}
 	return p.mailWatcher.InterceptedEmails()
+}
+
+func (p *DaemonProvider) schedulerStatus() cli.DaemonStatus {
+	if p.scheduler == nil {
+		return cli.DaemonStatus{
+			Name:   "scheduler-daemon",
+			State:  "DISABLED",
+			Detail: "scheduler not initialized",
+		}
+	}
+	if !p.scheduler.Running() {
+		return cli.DaemonStatus{
+			Name:   "scheduler-daemon",
+			State:  "STOPPED",
+			Detail: "background scheduler stopped",
+		}
+	}
+	stats, err := p.scheduler.Stats(context.Background())
+	if err != nil {
+		return cli.DaemonStatus{
+			Name:   "scheduler-daemon",
+			State:  "RUNNING",
+			Detail: "active (stats unavailable)",
+			Active: true,
+		}
+	}
+	return cli.DaemonStatus{
+		Name:   "scheduler-daemon",
+		State:  "RUNNING",
+		Detail: fmt.Sprintf("%d active (%d total, %d ringing, %d runs)", stats.ActiveItems, stats.TotalItems, stats.RingingAlarms, stats.TotalRuns),
+		Active: true,
+	}
 }

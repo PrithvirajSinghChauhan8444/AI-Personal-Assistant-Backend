@@ -3,6 +3,7 @@
 from typing import List
 
 from src.agents.contracts import ToolDefinition
+from src.agents.scheduler_tools import NOTIFY_AND_SCHEDULER_TOOLS
 from src.memory.tools.tool_definitions import CONSULT_MEMORY_TOOL
 
 PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
@@ -42,14 +43,33 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
     ToolDefinition(
         name="gmail_read",
         category="workspace",
-        description="Reads full email headers and decoded body content for a specific message ID.",
+        description="Reads full email headers, decoded body content, and attachment metadata for a specific message ID.",
         risk="LOW",
-        prompt_usage_tip="Use after obtaining message IDs from gmail_list to review full email conversations.",
+        prompt_usage_tip="Use after obtaining message IDs from gmail_list to review full email content and locate attachment_id values for gmail_download_attachment.",
         parameters={
             "type": "object",
             "properties": {
                 "account": {"type": "string", "description": "Complete email address of the account (e.g. 'user@example.com'). Choose the matching email from the connected accounts in the user profile context."},
                 "message_id": {"type": "string", "description": "Gmail message ID returned from gmail_list"},
+            },
+            "required": ["message_id"],
+        },
+    ),
+    ToolDefinition(
+        name="gmail_download_attachment",
+        category="workspace",
+        description="Downloads one or all file attachments from a Gmail message to local disk.",
+        risk="MEDIUM",
+        prompt_usage_tip="Use after gmail_read reveals attachments on a message to save them locally.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "description": "Complete email address of the account (e.g. 'user@example.com')."},
+                "message_id": {"type": "string", "description": "Gmail message ID containing the attachment(s)"},
+                "attachment_id": {"type": "string", "description": "Optional specific attachment ID from gmail_read"},
+                "filename": {"type": "string", "description": "Optional attachment filename filter"},
+                "download_all": {"type": "boolean", "description": "If true (or when no attachment_id/filename is given), downloads all attachments from the message", "default": False},
+                "destination_path": {"type": "string", "description": "Local file path (for single attachment) or directory path (default: ~/Downloads/Gmail/<message_id>/)"},
             },
             "required": ["message_id"],
         },
@@ -71,9 +91,9 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
     ToolDefinition(
         name="gmail_send_draft",
         category="workspace",
-        description="Creates a new email draft in Gmail without sending it immediately.",
+        description="Creates a new email draft in Gmail (with optional file attachments) without sending it immediately.",
         risk="MEDIUM",
-        prompt_usage_tip="Use to prepare email communications. Drafts allow user review before dispatch.",
+        prompt_usage_tip="Use to prepare email communications (including optional local file attachments). Drafts allow user review before dispatch.",
         parameters={
             "type": "object",
             "properties": {
@@ -81,6 +101,7 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
                 "to": {"type": "string", "description": "Recipient email address"},
                 "subject": {"type": "string", "description": "Email subject line"},
                 "body": {"type": "string", "description": "Email message body"},
+                "attachments": {"type": "array", "items": {"type": "string"}, "description": "Optional list of local file paths to attach to the draft"},
             },
             "required": ["to", "subject", "body"],
         },
@@ -88,7 +109,7 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
     ToolDefinition(
         name="gmail_reply",
         category="workspace",
-        description="Replies directly to an existing email thread, preserving conversation headers and thread ID.",
+        description="Replies directly to an existing email thread (with optional file attachments), preserving conversation headers and thread ID.",
         risk="MEDIUM",
         prompt_usage_tip="Use to reply to a specific email thread. Prefer drafting first unless direct reply is explicitly instructed.",
         parameters={
@@ -97,6 +118,7 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
                 "account": {"type": "string", "description": "Complete email address of the account (e.g. 'user@example.com'). Choose the matching email from the connected accounts in the user profile context."},
                 "message_id": {"type": "string", "description": "Original Gmail message ID to reply to"},
                 "body": {"type": "string", "description": "Reply email body content"},
+                "attachments": {"type": "array", "items": {"type": "string"}, "description": "Optional list of local file paths to attach"},
             },
             "required": ["message_id", "body"],
         },
@@ -104,7 +126,7 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
     ToolDefinition(
         name="gmail_send",
         category="workspace",
-        description="Dispatches an email directly to a recipient. High risk operation.",
+        description="Dispatches an email directly to a recipient (with optional file attachments). High risk operation.",
         risk="HIGH",
         prompt_usage_tip="Use only when the user explicitly instructs immediate email sending without a draft.",
         parameters={
@@ -114,6 +136,7 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
                 "to": {"type": "string", "description": "Recipient email address"},
                 "subject": {"type": "string", "description": "Email subject line"},
                 "body": {"type": "string", "description": "Email body content"},
+                "attachments": {"type": "array", "items": {"type": "string"}, "description": "Optional list of local file paths to attach"},
             },
             "required": ["to", "subject", "body"],
         },
@@ -226,6 +249,104 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
         },
     ),
 
+    # Google Drive Tools
+    ToolDefinition(
+        name="drive_list",
+        category="workspace",
+        description="Lists or searches files and folders on Google Drive.",
+        risk="LOW",
+        prompt_usage_tip="Use to browse Google Drive folders, locate file IDs for download/deletion, or find folder IDs for upload.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "description": "Complete email address of the Google account."},
+                "query": {"type": "string", "description": "Optional Drive search query (e.g. \"name contains 'report'\")"},
+                "folder_id": {"type": "string", "description": "Optional parent folder ID"},
+                "limit": {"type": "integer", "description": "Maximum files to return (default: 20)", "default": 20},
+            },
+        },
+    ),
+    ToolDefinition(
+        name="drive_download",
+        category="workspace",
+        description="Downloads a file from Google Drive to disk, automatically exporting Google Docs/Sheets/Slides.",
+        risk="MEDIUM",
+        prompt_usage_tip="Use after finding a file_id with drive_list to save a file locally.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "description": "Complete email address of the Google account."},
+                "file_id": {"type": "string", "description": "Google Drive file ID to download"},
+                "local_destination_path": {"type": "string", "description": "Local file or directory path (default: ~/Downloads/Drive/)"},
+                "export_format": {"type": "string", "description": "Optional export format for Google Docs/Sheets/Slides: pdf, docx, xlsx, pptx, csv, txt, md"},
+            },
+            "required": ["file_id"],
+        },
+    ),
+    ToolDefinition(
+        name="drive_upload",
+        category="workspace",
+        description="Uploads a local file to Google Drive using resumable upload.",
+        risk="MEDIUM",
+        prompt_usage_tip="Use to upload a local file to Google Drive, optionally inside a specific folder_id.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "description": "Complete email address of the Google account."},
+                "local_file_path": {"type": "string", "description": "Local path of the file to upload"},
+                "folder_id": {"type": "string", "description": "Optional target Google Drive parent folder ID"},
+                "new_name": {"type": "string", "description": "Optional filename to assign in Google Drive"},
+                "mime_type": {"type": "string", "description": "Optional MIME type override"},
+            },
+            "required": ["local_file_path"],
+        },
+    ),
+    ToolDefinition(
+        name="drive_create_folder",
+        category="workspace",
+        description="Creates a new folder on Google Drive, optionally inside a parent folder.",
+        risk="MEDIUM",
+        prompt_usage_tip="Use before drive_upload when organizing uploaded files into a new Drive folder.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "description": "Complete email address of the Google account."},
+                "folder_name": {"type": "string", "description": "Name of the folder to create"},
+                "parent_folder_id": {"type": "string", "description": "Optional parent folder ID"},
+            },
+            "required": ["folder_name"],
+        },
+    ),
+    ToolDefinition(
+        name="drive_delete",
+        category="workspace",
+        description="Moves a Google Drive file or folder to Trash (default) or permanently deletes it.",
+        risk="HIGH",
+        prompt_usage_tip="Use only when explicitly asked to remove a Drive file. Prefer permanent=false (Trash) unless permanent deletion is required.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "description": "Complete email address of the Google account."},
+                "file_id": {"type": "string", "description": "Google Drive file or folder ID"},
+                "permanent": {"type": "boolean", "description": "If true, permanently deletes instead of trashing (default: false)", "default": False},
+            },
+            "required": ["file_id"],
+        },
+    ),
+    ToolDefinition(
+        name="drive_get_about",
+        category="workspace",
+        description="Retrieves Google Drive user info and storage quota usage/free space.",
+        risk="LOW",
+        prompt_usage_tip="Use to check available Google Drive storage quota and authenticated user info.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "description": "Complete email address of the Google account."},
+            },
+        },
+    ),
+
     # Google Classroom Tools
     ToolDefinition(
         name="classroom_list_courses",
@@ -239,6 +360,22 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
                 "account": {"type": "string", "description": "Complete email address of the account (e.g. 'user@example.com'). Choose the matching email from the connected accounts in the user profile context."},
                 "limit": {"type": "integer", "description": "Maximum courses to retrieve (default: 20)", "default": 20},
             },
+        },
+    ),
+    ToolDefinition(
+        name="classroom_list_posts",
+        category="workspace",
+        description="Lists all posts in a Google Classroom course (announcements, study materials, and assignments) in one unified chronological feed with attached materials.",
+        risk="LOW",
+        prompt_usage_tip="Primary Classroom lookup tool: fetches announcements, classwork materials, and assignments together so teacher posts and attachments are never missed regardless of category. Pass the returned 'id' as item_id to classroom_download_materials.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "description": "Complete email address of the account (e.g. 'user@example.com'). Choose the matching email from the connected accounts in the user profile context."},
+                "course_id": {"type": "string", "description": "Google Classroom course ID"},
+                "limit": {"type": "integer", "description": "Maximum total posts to return (default: 20)", "default": 20},
+            },
+            "required": ["course_id"],
         },
     ),
     ToolDefinition(
@@ -276,9 +413,9 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
     ToolDefinition(
         name="classroom_list_announcements",
         category="workspace",
-        description="Lists teacher announcements, stream notices, and updates for a Google Classroom course.",
+        description="Lists teacher announcements, stream notices, updates, and attached materials for a Google Classroom course.",
         risk="LOW",
-        prompt_usage_tip="Use to check instructor announcements, notices, and stream updates.",
+        prompt_usage_tip="Use to check instructor announcements, stream posts, and attached Drive files/links (pass announcement_id to classroom_download_materials to download them).",
         parameters={
             "type": "object",
             "properties": {
@@ -287,6 +424,48 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
                 "limit": {"type": "integer", "description": "Maximum announcements to retrieve (default: 20)", "default": 20},
             },
             "required": ["course_id"],
+        },
+    ),
+    ToolDefinition(
+        name="classroom_download_materials",
+        category="workspace",
+        description="Downloads attached Drive files and saves reference links for any Google Classroom post (assignment, announcement, or course material).",
+        risk="MEDIUM",
+        prompt_usage_tip="Use with course_id and item_id (or coursework_id/announcement_id/material_id). Automatically searches across announcements, course materials, and assignments.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "description": "Complete email address of the Google account."},
+                "course_id": {"type": "string", "description": "Google Classroom course ID"},
+                "item_id": {"type": "string", "description": "Unified post/item ID from classroom_list_posts (auto-resolves across announcements, materials, and assignments)"},
+                "coursework_id": {"type": "string", "description": "Optional coursework assignment ID (auto-falls back across categories if needed)"},
+                "announcement_id": {"type": "string", "description": "Optional announcement ID (auto-falls back across categories if needed)"},
+                "material_id": {"type": "string", "description": "Optional CourseWorkMaterial ID (auto-falls back across categories if needed)"},
+                "filename": {"type": "string", "description": "Optional filename filter to download only a specific attachment"},
+                "file_id": {"type": "string", "description": "Optional Drive file ID filter to download only a specific attachment"},
+                "destination_dir": {"type": "string", "description": "Local directory to save downloaded files (default: ~/Downloads/Classroom/<id>/)"},
+            },
+            "required": ["course_id"],
+        },
+    ),
+    ToolDefinition(
+        name="classroom_submit_assignment",
+        category="workspace",
+        description="Uploads local files to Google Drive, attaches them (or existing Drive IDs/links) to your Google Classroom submission, and optionally turns in the assignment.",
+        risk="HIGH",
+        prompt_usage_tip="Use ONLY after confirming exact files and assignment with the user. Uploads files to Drive, attaches them, and turns in the submission.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "description": "Complete email address of the Google account."},
+                "course_id": {"type": "string", "description": "Google Classroom course ID"},
+                "coursework_id": {"type": "string", "description": "Coursework assignment ID"},
+                "attachment_file_paths": {"type": "array", "items": {"type": "string"}, "description": "Local file paths to upload to Drive and attach"},
+                "drive_file_ids": {"type": "array", "items": {"type": "string"}, "description": "Optional existing Google Drive file IDs to attach"},
+                "links": {"type": "array", "items": {"type": "string"}, "description": "Optional external URLs to attach"},
+                "turn_in": {"type": "boolean", "description": "Whether to turn in the assignment after attaching (default: true)", "default": True},
+            },
+            "required": ["course_id", "coursework_id"],
         },
     ),
 
@@ -382,4 +561,4 @@ PRODUCTIVITY_TOOLS: List[ToolDefinition] = [
         parameters={"type": "object", "properties": {}},
     ),
     CONSULT_MEMORY_TOOL,
-]
+] + NOTIFY_AND_SCHEDULER_TOOLS

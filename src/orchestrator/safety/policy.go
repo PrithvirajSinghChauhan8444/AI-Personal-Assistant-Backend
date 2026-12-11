@@ -190,6 +190,7 @@ func (g *Gatekeeper) registerDefaults() {
 		{"gmail_read", "email"},
 		{"calendar_list", "calendar"},
 		{"classroom_list_courses", "classroom"},
+		{"classroom_list_posts", "classroom"},
 		{"classroom_list_assignments", "classroom"},
 		{"classroom_get_assignment", "classroom"},
 		{"classroom_list_announcements", "classroom"},
@@ -220,6 +221,13 @@ func (g *Gatekeeper) registerDefaults() {
 		{"github_list_branches", "github:read"},
 		{"github_get_file_content", "github:read"},
 		{"github_search_code", "github:read"},
+		{"sys_notify", "notify"},
+		{"sys_alarm_ring", "notify"},
+		{"schedule_list", "scheduler"},
+		{"schedule_history", "scheduler"},
+		{"schedule_presets", "scheduler"},
+		{"schedule_snooze", "scheduler"},
+		{"schedule_dismiss", "scheduler"},
 	}
 	for _, t := range lowRiskTools {
 		g.RegisterPolicy(ToolPolicy{
@@ -249,6 +257,10 @@ func (g *Gatekeeper) registerDefaults() {
 		{"config_set_system", "config"},
 		{"config_set_persona", "config"},
 		{"config_set_speech", "config"},
+		{"schedule_create", "scheduler"},
+		{"schedule_update", "scheduler"},
+		{"schedule_delete", "scheduler"},
+		{"schedule_trigger_now", "scheduler"},
 	}
 	for _, t := range mediumRiskTools {
 		g.RegisterPolicy(ToolPolicy{

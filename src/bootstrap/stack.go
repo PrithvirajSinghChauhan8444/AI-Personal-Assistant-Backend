@@ -13,10 +13,12 @@ import (
 	"assistant/src/gateway"
 	"assistant/src/gateway/watchers/gmail"
 	"assistant/src/mcp"
+	"assistant/src/notify"
 	"assistant/src/orchestrator"
 	"assistant/src/orchestrator/manifest"
 	"assistant/src/orchestrator/safety"
 	"assistant/src/orchestrator/session"
+	"assistant/src/scheduler"
 	"assistant/src/tools"
 	configtools "assistant/src/tools/config"
 	"assistant/src/tools/dispatcher"
@@ -46,6 +48,7 @@ type Config struct {
 	ConfigDir                  string       `json:"config_dir"`
 	Standalone                 bool         `json:"standalone"`
 	EnableMailWatcher          bool         `json:"enable_mail_watcher"`
+	EnableScheduler            bool         `json:"enable_scheduler"`
 	Models                     ModelsConfig `json:"models"`
 	ReadyTimeout               time.Duration
 	GracePeriod                time.Duration
@@ -62,6 +65,8 @@ type Stack struct {
 	Orchestrator *orchestrator.Orchestrator
 	Gateway      *gateway.Gateway
 	MailWatcher  *gmail.WatcherManager
+	Notifier     notify.Notifier
+	Scheduler    *scheduler.SchedulerDaemon
 	MCPHub       *mcp.Hub
 }
 
@@ -78,6 +83,7 @@ func DefaultConfig() Config {
 		MaxTurnIterations:  0,
 		ConfigDir:          "config",
 		EnableMailWatcher:  true,
+		EnableScheduler:    true,
 		Models: ModelsConfig{
 			Provider:     "google",
 			DefaultModel: "google:gemini-3.5-flash-lite",
@@ -230,7 +236,34 @@ func BuildStack(ctx context.Context, cfg Config) (*Stack, func(), error) {
 		return nil, nil, fmt.Errorf("failed to initialize gateway: %w", err)
 	}
 
-	// 6.5 Register self-configuration tools wired to live Gateway, ToolRegistry, and Orchestrator
+	// 6.5 Initialize OS Notifier and Scheduler Daemon
+	desktopNotifier := notify.NewDesktopNotifier(
+		notify.WithSpeakFunc(newAudioSpeakFunc(cfg.ConfigDir)),
+	)
+
+	var schedDaemon *scheduler.SchedulerDaemon
+	schedStore, schedErr := scheduler.NewSQLiteStore(store.DB())
+	if schedErr != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to initialize scheduler store: %v\n", schedErr)
+	} else {
+		gwAdapter := newSchedulerGatewayAdapter(gw)
+		schedDaemon, schedErr = scheduler.NewSchedulerDaemon(scheduler.DaemonConfig{
+			Store:           schedStore,
+			Notifier:        desktopNotifier,
+			Dispatcher:      gwAdapter,
+			Publisher:       gwAdapter,
+			DefaultTimezone: cfg.Timezone,
+		})
+		if schedErr != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to initialize scheduler daemon: %v\n", schedErr)
+		} else if cfg.EnableScheduler {
+			if err := schedDaemon.Start(ctx); err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to start scheduler daemon: %v\n", err)
+			}
+		}
+	}
+
+	// 6.6 Register self-configuration, notification, and scheduler tools bound to live control planes
 	if toolRegistry != nil {
 		adapter := newConfigControlAdapter(gw, orch)
 		if err := dispatcher.RegisterConfigTools(toolRegistry, configtools.Dependencies{
@@ -241,6 +274,16 @@ func BuildStack(ctx context.Context, cfg Config) (*Stack, func(), error) {
 		}); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to register config tools: %v\n", err)
 		}
+		if err := dispatcher.RegisterNotifyTools(toolRegistry, desktopNotifier); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to register notify tools: %v\n", err)
+		}
+		if schedDaemon != nil {
+			if err := dispatcher.RegisterSchedulerTools(toolRegistry, schedDaemon); err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to register scheduler tools: %v\n", err)
+			}
+		}
+		toolsConfigPath := filepath.Join(cfg.ConfigDir, "tools.json")
+		_ = toolRegistry.LoadConfigFile(toolsConfigPath)
 	}
 
 	// 7. Initialize proactive Gmail Watcher if enabled
@@ -272,6 +315,8 @@ func BuildStack(ctx context.Context, cfg Config) (*Stack, func(), error) {
 		Orchestrator: orch,
 		Gateway:      gw,
 		MailWatcher:  mailWatcher,
+		Notifier:     desktopNotifier,
+		Scheduler:    schedDaemon,
 		MCPHub:       hubSnapshot,
 	}
 
@@ -279,6 +324,9 @@ func BuildStack(ctx context.Context, cfg Config) (*Stack, func(), error) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
+			if schedDaemon != nil {
+				_ = schedDaemon.Stop()
+			}
 			if mailWatcher != nil {
 				_ = mailWatcher.Stop()
 			}

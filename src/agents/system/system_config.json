@@ -329,6 +329,83 @@
       "risk": "MEDIUM",
       "execution_domain": "go_native",
       "required_capability": "hyprland"
+    },
+    {
+      "name": "sys_notify",
+      "description": "Sends a native OS desktop toast notification with optional chime.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "notify"
+    },
+    {
+      "name": "sys_alarm_ring",
+      "description": "Rings an immediate OS alarm alert with critical toast, chime, and optional TTS speech.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "notify"
+    },
+    {
+      "name": "schedule_create",
+      "description": "Creates a persistent alarm, schedule, smart schedule, or smart routine.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_list",
+      "description": "Lists scheduled alarms, cron tasks, smart schedules, and smart routines.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_update",
+      "description": "Updates an existing alarm, schedule, or smart routine.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_delete",
+      "description": "Deletes a scheduled item by ID.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_trigger_now",
+      "description": "Executes a scheduled item immediately.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_snooze",
+      "description": "Snoozes a ringing or active alarm.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_dismiss",
+      "description": "Dismisses a ringing or snoozed alarm.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_history",
+      "description": "Retrieves execution history for scheduled items.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_presets",
+      "description": "Lists built-in smart routine presets.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
     }
   ]
 }

@@ -13,9 +13,10 @@
   "timezone": "UTC",
   "persona": "buddy",
   "log_level": "INFO",
-  "max_turn_iterations": 0,
+  "max_turn_iterations": 12,
   "artifact_spillover_threshold_bytes": 102400,
   "enable_mail_watcher": true,
+  "enable_scheduler": true,
   "tmux": {
     "headless": false,
     "managed_by_agent": true
@@ -24,6 +25,11 @@
     "provider": "google",
     "default_model": "google:gemini-3.5-flash-lite",
     "active_model": "google:gemini-3.5-flash-lite",
+    "thinking": {
+      "enabled": true,
+      "include_thoughts": true,
+      "budget": 1024
+    },
     "fallback_models": [
       "google:gemini-3.2-flash",
       "google:gemini-2.5-flash",

@@ -366,6 +366,210 @@
       "risk": "LOW",
       "requires_interactive": false,
       "required_capability": "github:read"
+    },
+    {
+      "name": "google_auth_login",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "workspace"
+    },
+    {
+      "name": "gmail_check_unread",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "email"
+    },
+    {
+      "name": "gmail_download_attachment",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "gmail_reply",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "email"
+    },
+    {
+      "name": "gmail_send",
+      "risk": "HIGH",
+      "requires_interactive": true,
+      "required_capability": "email"
+    },
+    {
+      "name": "calendar_create_event",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "calendar"
+    },
+    {
+      "name": "calendar_edit_event",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "calendar"
+    },
+    {
+      "name": "calendar_delete_event",
+      "risk": "HIGH",
+      "requires_interactive": true,
+      "required_capability": "calendar"
+    },
+    {
+      "name": "tasks_list",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "workspace"
+    },
+    {
+      "name": "tasks_create",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "workspace"
+    },
+    {
+      "name": "drive_list",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "drive_get_about",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "drive_download",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "drive_upload",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "workspace:write"
+    },
+    {
+      "name": "drive_create_folder",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "workspace:write"
+    },
+    {
+      "name": "drive_delete",
+      "risk": "HIGH",
+      "requires_interactive": true,
+      "required_capability": "workspace:write"
+    },
+    {
+      "name": "classroom_list_courses",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "classroom_list_posts",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "classroom_list_assignments",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "classroom_get_assignment",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "classroom_list_announcements",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "classroom_download_materials",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "classroom_submit_assignment",
+      "risk": "HIGH",
+      "requires_interactive": true,
+      "required_capability": "workspace:write"
+    },
+    {
+      "name": "sys_notify",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "notify"
+    },
+    {
+      "name": "sys_alarm_ring",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "notify"
+    },
+    {
+      "name": "schedule_list",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_history",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_presets",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_snooze",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_dismiss",
+      "risk": "LOW",
+      "requires_interactive": false,
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_create",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_update",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_delete",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_trigger_now",
+      "risk": "MEDIUM",
+      "requires_interactive": false,
+      "required_capability": "scheduler"
     }
   ]
 }

@@ -8,21 +8,29 @@
     "prod",
     "mail",
     "gmail",
+    "drive",
+    "gdrive",
     "calendar",
     "classroom",
     "school",
     "coursework",
     "courses",
-    "assignments"
+    "assignments",
+    "alarm",
+    "alarms",
+    "schedule",
+    "reminders",
+    "routines"
   ],
   "fallback_capability": "system",
   "model": {
     "default": "google:gemini-3.5-flash-lite",
     "temperature": 0.0
   },
-  "description": "Personal communication, scheduling, and coursework: searching and reading Gmail, creating/updating Google Calendar events, and inspecting Google Classroom courses, assignments, and announcements.",
+  "description": "Personal communication, cloud storage, scheduling, alarms/routines, and coursework: Gmail, Google Drive, Google Calendar, Google Tasks, Google Classroom, and persistent OS alarms, schedules, smart routines, and desktop notifications.",
   "routing_rules": [
-    "Assign for all email (Gmail) inquiries, calendar events, meeting scheduling, personal agendas, and Google Classroom coursework or announcements."
+    "Assign for all email (Gmail) inquiries, attachments, Google Drive file uploads/downloads/management, calendar events, tasks, and Google Classroom coursework, materials, or submissions.",
+    "Assign when creating, listing, updating, snoozing, dismissing, or deleting alarms, reminders, recurring schedules, or smart routines (morning briefing, assignment radar, inbox digest)."
   ],
   "tools": [
     {
@@ -41,10 +49,17 @@
     },
     {
       "name": "gmail_read",
-      "description": "Fetches full content, headers, subject, and body for a specific email message ID.",
+      "description": "Fetches full content, headers, subject, body, and attachment metadata for a specific email message ID.",
       "risk": "LOW",
       "execution_domain": "go_native",
       "required_capability": "email"
+    },
+    {
+      "name": "gmail_download_attachment",
+      "description": "Downloads one or all file attachments from a Gmail message to local disk.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "workspace:read"
     },
     {
       "name": "gmail_check_unread",
@@ -62,7 +77,7 @@
     },
     {
       "name": "gmail_reply",
-      "description": "Creates a draft reply to an existing email thread preserving subject and message references.",
+      "description": "Replies directly to an existing email thread (with optional file attachments), preserving In-Reply-To, References, and Thread ID.",
       "risk": "MEDIUM",
       "execution_domain": "go_native",
       "required_capability": "email"
@@ -117,11 +132,60 @@
       "required_capability": "workspace"
     },
     {
+      "name": "drive_list",
+      "description": "Lists or searches files and folders on Google Drive.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "drive_download",
+      "description": "Downloads a file from Google Drive to disk, automatically exporting Google Docs/Sheets/Slides.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "drive_upload",
+      "description": "Uploads a local file to Google Drive using resumable upload.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "workspace:write"
+    },
+    {
+      "name": "drive_create_folder",
+      "description": "Creates a new folder on Google Drive, optionally inside a parent folder.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "workspace:write"
+    },
+    {
+      "name": "drive_delete",
+      "description": "Moves a Google Drive file or folder to Trash (default) or permanently deletes it.",
+      "risk": "HIGH",
+      "execution_domain": "go_native",
+      "required_capability": "workspace:write"
+    },
+    {
+      "name": "drive_get_about",
+      "description": "Retrieves Google Drive user info and storage quota usage/free space.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "workspace:read"
+    },
+    {
       "name": "classroom_list_courses",
       "description": "Lists active Google Classroom courses enrolled in or taught.",
       "risk": "LOW",
       "execution_domain": "go_native",
       "required_capability": "workspace"
+    },
+    {
+      "name": "classroom_list_posts",
+      "description": "Lists all posts in a Google Classroom course (announcements, study materials, and assignments) in one unified chronological feed with attached materials.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "workspace:read"
     },
     {
       "name": "classroom_list_assignments",
@@ -143,6 +207,20 @@
       "risk": "LOW",
       "execution_domain": "go_native",
       "required_capability": "workspace"
+    },
+    {
+      "name": "classroom_download_materials",
+      "description": "Downloads attached Drive files and saves reference links for a Google Classroom assignment or course material.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "workspace:read"
+    },
+    {
+      "name": "classroom_submit_assignment",
+      "description": "Uploads local files to Google Drive, attaches them to your Google Classroom submission, and optionally turns in the assignment.",
+      "risk": "HIGH",
+      "execution_domain": "go_native",
+      "required_capability": "workspace:write"
     },
     {
       "name": "sys_get_time",
@@ -178,6 +256,83 @@
       "risk": "LOW",
       "execution_domain": "python_local",
       "required_capability": "memory"
+    },
+    {
+      "name": "sys_notify",
+      "description": "Sends a native OS desktop toast notification with optional chime.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "notify"
+    },
+    {
+      "name": "sys_alarm_ring",
+      "description": "Rings an immediate OS alarm alert with critical toast, chime, and optional TTS speech.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "notify"
+    },
+    {
+      "name": "schedule_create",
+      "description": "Creates a persistent alarm, schedule, smart schedule, or smart routine.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_list",
+      "description": "Lists scheduled alarms, cron tasks, smart schedules, and smart routines.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_update",
+      "description": "Updates an existing alarm, schedule, or smart routine.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_delete",
+      "description": "Deletes a scheduled item by ID.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_trigger_now",
+      "description": "Executes a scheduled item immediately.",
+      "risk": "MEDIUM",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_snooze",
+      "description": "Snoozes a ringing or active alarm.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_dismiss",
+      "description": "Dismisses a ringing or snoozed alarm.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_history",
+      "description": "Retrieves execution history for scheduled items.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
+    },
+    {
+      "name": "schedule_presets",
+      "description": "Lists built-in smart routine presets.",
+      "risk": "LOW",
+      "execution_domain": "go_native",
+      "required_capability": "scheduler"
     }
   ]
 }
