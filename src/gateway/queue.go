@@ -205,41 +205,104 @@ func (pq *PriorityTurnQueue) workerLoop(ctx context.Context) {
 	}
 }
 
-func (pq *PriorityTurnQueue) executeTurn(turn *QueuedTurn) {
-	var consumerChan chan OutboundEvent
-	if turn.Priority == PriorityAutonomous {
-		pq.consumerMu.RLock()
-		var consumer AutonomousConsumerFunc
-		if c, ok := pq.consumers[turn.Request.SessionID]; ok {
-			consumer = c
-		} else if c, ok := pq.consumers["*"]; ok {
-			consumer = c
-		} else {
-			// Single-session default
-			for _, c := range pq.consumers {
-				consumer = c
-				break
-			}
-		}
-		pq.consumerMu.RUnlock()
+const turnCancelDrainGrace = 5 * time.Second
 
-		if consumer != nil {
-			consumerChan = make(chan OutboundEvent, 64)
-			go consumer(turn.Request, consumerChan)
+func (pq *PriorityTurnQueue) startAutonomousConsumer(turn *QueuedTurn) chan OutboundEvent {
+	if turn.Priority != PriorityAutonomous {
+		return nil
+	}
+	pq.consumerMu.RLock()
+	var consumer AutonomousConsumerFunc
+	if c, ok := pq.consumers[turn.Request.SessionID]; ok {
+		consumer = c
+	} else if c, ok := pq.consumers["*"]; ok {
+		consumer = c
+	} else {
+		// Single-session default
+		for _, c := range pq.consumers {
+			consumer = c
+			break
 		}
+	}
+	pq.consumerMu.RUnlock()
+
+	if consumer == nil {
+		return nil
+	}
+	consumerChan := make(chan OutboundEvent, 64)
+	go consumer(turn.Request, consumerChan)
+	return consumerChan
+}
+
+func (pq *PriorityTurnQueue) forwardEvent(turn *QueuedTurn, consumerChan chan OutboundEvent, ev OutboundEvent) {
+	turn.EventCh <- ev
+	if consumerChan != nil {
+		consumerChan <- ev
+	}
+}
+
+func (pq *PriorityTurnQueue) executeTurn(turn *QueuedTurn) {
+	consumerChan := pq.startAutonomousConsumer(turn)
+	defer func() {
+		close(turn.EventCh)
+		if consumerChan != nil {
+			close(consumerChan)
+		}
+	}()
+
+	if turn.Ctx != nil && turn.Ctx.Err() != nil {
+		pq.forwardEvent(turn, consumerChan, OutboundEvent{
+			SessionID: turn.Request.SessionID,
+			TraceID:   turn.Request.TraceID,
+			Type:      EventTurnError,
+			Phase:     PhaseFailed,
+			AgentName: turn.Request.TargetAgent,
+			Timestamp: time.Now().UTC(),
+			Error:     turn.Ctx.Err().Error(),
+		})
+		return
 	}
 
 	execCh := make(chan OutboundEvent, 64)
 	go pq.turnExecutor(turn.Ctx, turn.Request, execCh)
 
-	for ev := range execCh {
-		turn.EventCh <- ev
-		if consumerChan != nil {
-			consumerChan <- ev
-		}
+	var ctxDone <-chan struct{}
+	if turn.Ctx != nil {
+		ctxDone = turn.Ctx.Done()
 	}
-	close(turn.EventCh)
-	if consumerChan != nil {
-		close(consumerChan)
+
+	for {
+		select {
+		case ev, ok := <-execCh:
+			if !ok {
+				return
+			}
+			pq.forwardEvent(turn, consumerChan, ev)
+		case <-ctxDone:
+			// Drain briefly so normal cancellation events from turnExecutor arrive;
+			// if the executor hangs ignoring ctx, unblock the serial queue.
+			grace := time.NewTimer(turnCancelDrainGrace)
+			for {
+				select {
+				case ev, ok := <-execCh:
+					if !ok {
+						grace.Stop()
+						return
+					}
+					pq.forwardEvent(turn, consumerChan, ev)
+				case <-grace.C:
+					pq.forwardEvent(turn, consumerChan, OutboundEvent{
+						SessionID: turn.Request.SessionID,
+						TraceID:   turn.Request.TraceID,
+						Type:      EventTurnError,
+						Phase:     PhaseFailed,
+						AgentName: turn.Request.TargetAgent,
+						Timestamp: time.Now().UTC(),
+						Error:     fmt.Sprintf("turn aborted after context cancellation: %v", turn.Ctx.Err()),
+					})
+					return
+				}
+			}
+		}
 	}
 }
